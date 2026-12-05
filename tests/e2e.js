@@ -37,6 +37,7 @@ const section = (t) => console.log('\n' + t);
 
   /* ---- fake backend plumbing ---- */
   const storage = new Map();            // path -> {type, body}
+  let storageUploads = 0;
   const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
   const adminId = 'aaaaaaaa-0000-4000-8000-000000000001', userId = 'bbbbbbbb-0000-4000-8000-000000000002';
   const seed = { categories: [], designs: [], admins: [adminId], users: [
@@ -59,6 +60,7 @@ const section = (t) => console.log('\n' + t);
     if (m === 'POST') {
       const type = req.headers()['content-type'];
       if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) return r.fulfill({ status: 415, headers: CORS, contentType: 'application/json', body: JSON.stringify({ message: 'mime type not supported' }) });
+      storageUploads++;
       storage.set(objPath, { type, body: Buffer.from(req.postDataBuffer()) });
       return r.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ Key: 'designs/' + objPath }) });
     }
@@ -187,8 +189,19 @@ const section = (t) => console.log('\n' + t);
   await page.waitForFunction(() => /Unsupported/.test(document.querySelector('#dFileInfo').textContent));
   ok(true, 'GIF rejected');
   await page.setInputFiles('#dFile', { name: 'big.png', mimeType: 'image/png', buffer: Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(5 * 1024 * 1024 + 10)]) });
-  await page.waitForFunction(() => /too large/.test(document.querySelector('#dFileInfo').textContent));
-  ok(true, 'file > 5 MB rejected');
+  await page.waitForSelector('#largeFileDialog[open]');
+  ok((await page.textContent('#largeFileTitle')) === 'File Terlalu Besar' &&
+    (await page.textContent('#largeFileName')) === 'big.png' &&
+    (await page.textContent('#largeFileSize')).includes('5.01 MB') &&
+    (await page.textContent('#largeFileDialog')).includes('Ukuran gambar melebihi batas maksimal 5 MB. Silakan kompres gambar terlebih dahulu.') &&
+    (await page.textContent('#largeFileOk')) === 'OK, Mengerti', 'file > 5 MB opens the warning modal with filename and size');
+  ok(storageUploads === 0, 'oversized file is rejected before any Storage upload');
+  await page.click('#largeFileOk');
+  const fixture = fs.readFileSync(fx('portrait-4x5.png'));
+  const exactlyFiveMiB = Buffer.concat([fixture, Buffer.alloc(5 * 1024 * 1024 - fixture.length)]);
+  await page.setInputFiles('#dFile', { name: 'exact-limit.png', mimeType: 'image/png', buffer: exactlyFiveMiB });
+  await page.waitForFunction(() => !document.querySelector('#dPrev').hidden);
+  ok(true, 'image exactly 5 MiB is accepted');
   // valid landscape → contain, no crop
   await page.setInputFiles('#dFile', fx('landscape.png'));
   await page.waitForFunction(() => !document.querySelector('#dPrev').hidden);
@@ -284,7 +297,10 @@ const section = (t) => console.log('\n' + t);
   ok(new URL(page.url()).pathname === '/design/ALB-1', 'URL becomes /design/ALB-1');
   await page.click('#requestBtn');
   const wa = await page.getAttribute('#whatsappLink', 'href');
-  ok(wa.startsWith('https://wa.me/?text=') && decodeURIComponent(wa).includes('/design/ALB-1') && decodeURIComponent(wa).includes('ALB-1 dari ALB APPAREL'), 'WhatsApp share link intact');
+  ok(wa.startsWith('https://wa.me/?text=') &&
+    decodeURIComponent(wa).includes('https://design.myfont-byalbdesigner.my.id/design/ALB-1') &&
+    decodeURIComponent(wa).includes('ALB-1 dari ALB APPAREL') &&
+    !/localhost|workers\.dev/i.test(decodeURIComponent(wa)), 'WhatsApp share link uses the canonical production domain');
   await page.click('#copyLink');
   await page.waitForFunction(() => document.querySelector('#shareStatus').textContent.length > 0);
   ok((await page.textContent('#shareStatus')).includes('copied') || (await page.textContent('#shareStatus')).includes('Unable'), 'Copy link gives feedback: ' + (await page.textContent('#shareStatus')));
@@ -293,9 +309,18 @@ const section = (t) => console.log('\n' + t);
   await page.goto(BASE + '/design/alb-2');
   await page.waitForSelector('#modal[open]');
   ok((await page.textContent('#mName')) === 'Alpha Away', 'deep link /design/alb-2 opens the right design (case-insensitive)');
+  await page.reload();
+  await page.waitForSelector('#modal[open]');
+  ok((await page.textContent('#mName')) === 'Alpha Away' && new URL(page.url()).pathname === '/design/alb-2', 'refreshing a direct design URL loads the matching design');
+  ok((await page.getAttribute('link[rel=canonical]', 'href')) === 'https://design.myfont-byalbdesigner.my.id/design/ALB-2', 'detail canonical URL uses the production domain and design code');
   await page.goto(BASE + '/design/ALB-3');   // draft
-  await page.waitForSelector('#toast.show');
-  ok(!(await page.$('#modal[open]')) && (await page.textContent('#toast')).includes('not available'), 'deep link to an UNPUBLISHED design is not exposed');
+  await page.waitForSelector('#notFound:not([hidden])');
+  ok(!(await page.$('#modal[open]')) && (await page.textContent('#notFoundCode')) === 'ALB-3' &&
+    new URL(page.url()).pathname === '/design/ALB-3', 'unpublished design URL remains on a clear not-found page');
+  await page.goto(BASE + '/design/ALB-MISSING');
+  await page.waitForSelector('#notFound:not([hidden])');
+  ok((await page.textContent('#notFoundCode')) === 'ALB-MISSING' &&
+    new URL(page.url()).pathname === '/design/ALB-MISSING', 'unknown design URL also shows not found');
 
   /* =============================================================== 8. ADMIN EDIT / PUBLISH / DELETE */
   section('8. Edit / publish / delete propagate to the public catalog');
@@ -314,6 +339,15 @@ const section = (t) => console.log('\n' + t);
   const oldPath = (await dbGet()).designs.find((d) => d.code === 'ALB-1').image_path;
   await page.click('.dcard:has-text("Zeta Home") [data-act=edit-design]');
   ok(await page.inputValue('#dName') === 'Zeta Home' && (await page.getAttribute('#dPrev', 'src')).includes(oldPath), 'edit form pre-filled incl. current image');
+  const beforeOversizedEdit = storageUploads;
+  await page.setInputFiles('#dFile', { name: 'too-large-edit.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
+  await page.waitForSelector('#largeFileDialog[open]');
+  await page.click('#largeFileOk');
+  await page.click('#dSave');
+  await page.waitForFunction(() => !document.querySelector('#dDialog').open);
+  ok(storageUploads === beforeOversizedEdit && (await dbGet()).designs.find((d) => d.code === 'ALB-1').image_path === oldPath,
+    'oversized image in edit mode is not uploaded and preserves the current image');
+  await page.click('.dcard:has-text("Zeta Home") [data-act=edit-design]');
   await page.fill('#dName', 'Zeta Renamed');
   await page.selectOption('#dCat', { label: 'Class Jersey' });
   await page.setInputFiles('#dFile', fx('blue.jpg'));
@@ -436,6 +470,7 @@ const section = (t) => console.log('\n' + t);
   const raw = await browser.newContext();
   await raw.route(/fonts\./, (r) => r.abort());
   await raw.route('**/supabase-js@2.45.4/**', (r) => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, 'fake-supabase.js'), 'utf8') }));
+  await raw.route('**/config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: 'window.ALB_CONFIG={};' }));
   const rp = await raw.newPage();
   await rp.goto(BASE + '/'); await rp.waitForSelector('#error:not([hidden])');
   ok((await rp.textContent('#errorMsg')).includes('not connected'), 'public site shows a clear message instead of crashing');

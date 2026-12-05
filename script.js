@@ -38,6 +38,7 @@ function setView(v) {
   $('#listWrap').hidden = v !== 'list';
   $('#none').hidden = v !== 'none';
   $('#error').hidden = v !== 'error';
+  $('#notFound').hidden = v !== 'notFound';
   $('#toolbar').hidden = v !== 'list';
 }
 
@@ -136,7 +137,7 @@ $('#grid').addEventListener('click', (e) => {
 const modal = $('#modal');
 const shareModal = $('#shareModal');
 const DESIGN_ROUTE = '/design/';
-const PUBLIC_ORIGIN = A.config.PUBLIC_ORIGIN || window.location.origin;
+const PUBLIC_ORIGIN = 'https://design.myfont-byalbdesigner.my.id';
 
 const routeCode = () => {
   const m = window.location.pathname.match(/\/design\/([^/]+)\/?$/i);
@@ -145,8 +146,34 @@ const routeCode = () => {
 const findByCode = (code) => DESIGNS.find((d) => d.code.toLowerCase() === String(code).toLowerCase()) || null;
 
 function designUrl(d) {
-  const origin = window.location.protocol === 'file:' ? PUBLIC_ORIGIN : window.location.origin;
-  return new URL(`${DESIGN_ROUTE}${encodeURIComponent(d.code)}`, `${origin}/`).href;
+  return new URL(`${DESIGN_ROUTE}${encodeURIComponent(d.code)}`, PUBLIC_ORIGIN).href;
+}
+
+function setMetadata({ title, description, url, image }) {
+  document.title = title;
+  const canonical = document.querySelector('link[rel="canonical"]');
+  if (canonical) canonical.href = url;
+  const tags = {
+    'og:title': title,
+    'og:description': description,
+    'og:url': url,
+  };
+  if (image) tags['og:image'] = image;
+  Object.entries(tags).forEach(([key, value]) => {
+    const meta = document.querySelector(`meta[property="${key}"]`);
+    if (meta) meta.content = value;
+  });
+}
+
+function showNotFound(code) {
+  const url = `${PUBLIC_ORIGIN}${DESIGN_ROUTE}${encodeURIComponent(code)}`;
+  $('#notFoundCode').textContent = code;
+  setMetadata({
+    title: `Design Not Found — ${code} | ALB APPAREL`,
+    description: `Design ${code} tidak tersedia atau belum dipublikasikan.`,
+    url,
+  });
+  setView('notFound');
 }
 
 function openModal(d, updateRoute = false) {
@@ -155,6 +182,12 @@ function openModal(d, updateRoute = false) {
     if (window.location.pathname !== path) window.history.pushState({ designCode: d.code }, '', path);
   }
   openCode = d.code;
+  setMetadata({
+    title: `${d.name} (${d.code}) — ALB APPAREL`,
+    description: `Lihat desain jersey ${d.code} dari ALB APPAREL.`,
+    url: designUrl(d),
+    image: d.image,
+  });
   $('#mMain').innerHTML = `<div class="pv"><img src="${esc(d.image)}" alt="${esc(d.name)} design" decoding="async"></div>`;
   $('#mCat').textContent = d.cat;
   $('#mName').textContent = d.name;
@@ -209,8 +242,17 @@ function toast(msg) {
 
 modal.addEventListener('close', () => {
   document.body.style.overflow = '';
+  const code = routeCode();
+  const wasCurrentDesign = openCode && code && openCode.toLowerCase() === code.toLowerCase();
   openCode = null;
-  if (window.location.protocol !== 'file:' && routeCode()) window.history.replaceState(null, '', '/');
+  if (wasCurrentDesign) window.history.replaceState(null, '', '/');
+  if (wasCurrentDesign || !routeCode()) {
+    setMetadata({
+      title: 'ALB APPAREL — Jersey Design Catalog',
+      description: 'Curated archive of jersey concepts, sportswear graphics, and creative apparel designs by ALB APPAREL.',
+      url: `${PUBLIC_ORIGIN}/`,
+    });
+  }
 });
 $('#closeModal').addEventListener('click', () => modal.close());
 modal.addEventListener('click', (e) => { if (e.target === modal) modal.close(); });
@@ -222,7 +264,11 @@ window.addEventListener('popstate', () => {
   const code = routeCode();
   const d = code && findByCode(code);
   if (d) openModal(d);
-  else if (modal.open) modal.close();
+  else {
+    if (modal.open) modal.close();
+    if (code) showNotFound(code);
+    else render();
+  }
 });
 
 /* ---------- Header menu ---------- */
@@ -258,10 +304,7 @@ async function load({ silent = false, first = false } = {}) {
     if (code) {
       const d = findByCode(code);
       if (d) openModal(d);
-      else {
-        toast('This design is not available.');
-        if (window.location.protocol !== 'file:') window.history.replaceState(null, '', '/');
-      }
+      else showNotFound(code);
     }
   }
 }

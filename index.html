@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ALB APPAREL — Jersey Design Catalog</title>
 <meta name="description" content="Curated archive of jersey concepts, sportswear graphics, and creative apparel designs by ALB APPAREL.">
+<link rel="canonical" href="https://design.myfont-byalbdesigner.my.id/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ALB APPAREL">
+<meta property="og:title" content="ALB APPAREL — Jersey Design Catalog">
+<meta property="og:description" content="Curated archive of jersey concepts, sportswear graphics, and creative apparel designs by ALB APPAREL.">
+<meta property="og:url" content="https://design.myfont-byalbdesigner.my.id/">
 <script>
   (() => {
     const base = document.createElement('base');
@@ -122,6 +128,13 @@
       </svg>
       <h2>NO DESIGNS AVAILABLE</h2>
       <p>New designs will appear here once uploaded.</p>
+    </div>
+
+    <!-- A shared design URL may point to a deleted or unpublished design. -->
+    <div class="none error" id="notFound" hidden>
+      <h2>DESIGN NOT FOUND</h2>
+      <p>Design <b id="notFoundCode"></b> is unavailable or has not been published.</p>
+      <a class="btn btn-red" href="/">Back to catalog</a>
     </div>
 
     <!-- load error -->

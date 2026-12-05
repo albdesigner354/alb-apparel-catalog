@@ -49,6 +49,7 @@ code{font:600 .9em var(--body);background:var(--soft);padding:1px 6px;border-rad
 .err{color:var(--red);font-weight:700;font-size:14px;min-height:0}
 .err:empty{display:none}
 .warn{background:#fff1ee;border:var(--bw) solid var(--red);border-radius:var(--r);padding:10px 12px;font-weight:600;font-size:14px}
+.file-warning-name{font-weight:700;overflow-wrap:anywhere}
 
 .switch,.radio{display:flex;gap:12px;align-items:flex-start;cursor:pointer;padding:12px;border:var(--bw) solid var(--black);border-radius:var(--r);background:var(--white)}
 .switch input,.radio input{position:absolute;opacity:0;pointer-events:none}

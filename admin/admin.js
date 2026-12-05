@@ -294,8 +294,17 @@ function setPreview(src) {
 
 async function pickFile(f) {
   if (!f) return;
+  if (f.size > MAX_BYTES) {
+    D.file = D.blob = null; D.mime = '';
+    if (D.previewUrl) { URL.revokeObjectURL(D.previewUrl); D.previewUrl = null; }
+    setPreview(D.editing ? D.editing.image_url : null);
+    setInfo(INFO_DEFAULT);
+    $('#largeFileName').textContent = f.name;
+    $('#largeFileSize').textContent = `${(Math.ceil(f.size / (1024 * 1024) * 100) / 100).toFixed(2)} MB`;
+    $('#largeFileDialog').showModal();
+    return;
+  }
   if (!/\.(png|jpe?g|webp)$/i.test(f.name)) return setInfo('Unsupported file. Use PNG, JPG, JPEG or WEBP.', true);
-  if (f.size > MAX_BYTES) return setInfo(`File is too large (${(f.size / 1048576).toFixed(1)} MB). Maximum is 5 MB.`, true);
   if (f.size === 0) return setInfo('That file is empty.', true);
   const mime = await sniffMime(f);
   if (!mime) return setInfo('That file is not a valid PNG, JPG or WEBP image.', true);
@@ -419,6 +428,7 @@ async function saveDesign(ev) {
 $('#dForm').addEventListener('submit', saveDesign);
 $('#dCode').addEventListener('input', checkCode);
 $('#dFile').addEventListener('change', (e) => { pickFile(e.target.files[0]); e.target.value = ''; });
+$('#largeFileOk').addEventListener('click', () => $('#largeFileDialog').close());
 const dz = $('#dz');
 dz.addEventListener('click', () => !D.busy && $('#dFile').click());
 dz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#dFile').click(); } });

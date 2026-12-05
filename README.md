@@ -32,7 +32,7 @@ tests/                               tes end-to-end Playwright (opsional)
 ## Rewrite URL (penting untuk link share)
 
 Link share `/design/ALB-1` hanya jalan jika hosting mengarahkan `/design/*` ke `index.html`.
-- Netlify / Cloudflare Pages → `_redirects` (sudah disertakan)
+- Netlify / Cloudflare Pages → `_redirects` (rewrite internal, tanpa redirect browser)
 - Vercel → `vercel.json` (sudah disertakan)
 - Apache/cPanel → tambahkan di `.htaccess`: `RewriteEngine On` + `RewriteRule ^design/ /index.html [L]`
 

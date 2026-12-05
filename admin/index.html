@@ -124,6 +124,17 @@
   <footer class="df"><button type="button" class="btn btn-white" id="confNo">Cancel</button><button type="button" class="btn btn-red" id="confYes">Delete</button></footer>
 </dialog>
 
+<!-- IMAGE SIZE WARNING -->
+<dialog id="largeFileDialog" class="small" aria-labelledby="largeFileTitle">
+  <div class="dh"><h2 id="largeFileTitle">File Terlalu Besar</h2></div>
+  <div class="pad">
+    <p id="largeFileName" class="file-warning-name"></p>
+    <p id="largeFileSize" class="warn"></p>
+    <p>Ukuran gambar melebihi batas maksimal 5 MB. Silakan kompres gambar terlebih dahulu.</p>
+  </div>
+  <footer class="df"><button type="button" class="btn btn-red" id="largeFileOk">OK, Mengerti</button></footer>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
