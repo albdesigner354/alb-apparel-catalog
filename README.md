@@ -9,7 +9,7 @@ alb-core.js                          data layer bersama (Supabase client, helper
 config.js                            URL + anon key Supabase  ← ISI INI
 admin/                               dashboard (index.html, admin.css, admin.js)
 supabase/schema.sql                  tabel, RLS, storage bucket  ← JALANKAN SEKALI
-_redirects, vercel.json              rewrite /design/KODE → index.html (pilih sesuai hosting)
+wrangler.jsonc, vercel.json          deployment config (pilih sesuai hosting)
 tests/                               tes end-to-end Playwright (opsional)
 ```
 
@@ -31,9 +31,10 @@ tests/                               tes end-to-end Playwright (opsional)
 
 ## Rewrite URL (penting untuk link share)
 
-Link share `/design/ALB-1` hanya jalan jika hosting mengarahkan `/design/*` ke `index.html`.
-- Netlify / Cloudflare Pages → `_redirects` (rewrite internal, tanpa redirect browser)
+Link share `/design/ALB-1` hanya jalan jika hosting menyediakan SPA fallback ke `index.html`.
+- Cloudflare Workers → `wrangler.jsonc` mengaktifkan `single-page-application` untuk static assets; URL tetap `/design/KODE`.
 - Vercel → `vercel.json` (sudah disertakan)
+- Netlify / Cloudflare Pages → atur SPA fallback sesuai konfigurasi hosting tersebut.
 - Apache/cPanel → tambahkan di `.htaccess`: `RewriteEngine On` + `RewriteRule ^design/ /index.html [L]`
 
 Hapus file yang tidak dipakai hosting Anda. `/admin` memakai `admin/index.html` sehingga bekerja tanpa rewrite.

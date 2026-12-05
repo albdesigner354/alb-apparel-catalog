@@ -11,14 +11,18 @@ const OUT = process.env.SHOTS || path.join(__dirname, 'shots');
 fs.mkdirSync(OUT, { recursive: true });
 const SB = 'https://test.supabase.co';
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' };
+const wrangler = JSON.parse(fs.readFileSync(path.join(ROOT, 'wrangler.jsonc'), 'utf8'));
 
-/* ---- static server with the same rewrites a real host would have ---- */
+/* ---- static server with the same SPA fallback as Workers Static Assets ---- */
 const server = http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]);
-  if (p.startsWith('/design/')) p = '/index.html';
   if (p === '/admin' || p === '/admin/') p = '/admin/index.html';
   if (p === '/') p = '/index.html';
-  const f = path.join(ROOT, p);
+  let f = path.join(ROOT, p);
+  if ((!fs.existsSync(f) || fs.statSync(f).isDirectory()) && (req.headers.accept || '').includes('text/html')) {
+    p = '/index.html';
+    f = path.join(ROOT, p);
+  }
   if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('nf'); }
   res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' });
   fs.createReadStream(f).pipe(res);
@@ -91,6 +95,10 @@ const section = (t) => console.log('\n' + t);
 
   /* =============================================================== 1. PUBLIC EMPTY STATE */
   section('1. Public catalog — empty state (no static data)');
+  ok(wrangler.name === 'alb-apparel-design' &&
+    wrangler.assets.directory === '.' &&
+    wrangler.assets.not_found_handling === 'single-page-application' &&
+    !fs.existsSync(path.join(ROOT, '_redirects')), 'Workers config uses SPA asset fallback without redirect rules');
   await page.goto(BASE + '/');
   await page.waitForSelector('#none:not([hidden])');
   ok(await page.textContent('#none h2') === 'NO DESIGNS AVAILABLE', 'shows "NO DESIGNS AVAILABLE"');
