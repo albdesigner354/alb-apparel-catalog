@@ -1,0 +1,3 @@
+{
+  "rewrites": [{ "source": "/design/:code", "destination": "/index.html" }]
+}

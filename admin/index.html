@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>ALB APPAREL — Admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Unbounded:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+
+<!-- BOOT -->
+<section class="screen" id="sBoot"><p class="boot">Loading…</p></section>
+
+<!-- NOT CONFIGURED -->
+<section class="screen center" id="sSetup" hidden>
+  <div class="panel narrow">
+    <span class="eyebrow">Setup required</span>
+    <h1>Backend not connected</h1>
+    <p>Fill in <code>SUPABASE_URL</code> and <code>SUPABASE_ANON_KEY</code> in <code>config.js</code> and run <code>supabase/schema.sql</code>. See README.md.</p>
+  </div>
+</section>
+
+<!-- LOGIN -->
+<section class="screen center" id="sLogin" hidden>
+  <form class="panel narrow" id="loginForm" novalidate>
+    <div class="brand"><svg viewBox="0 0 36 36" width="40" height="40" aria-hidden="true"><rect x="1.5" y="1.5" width="33" height="33" rx="6" fill="#D71920" stroke="#111" stroke-width="3"/><path d="M11 9l-5 4 3 5 3-2v12h10V16l3 2 3-5-5-4-3 3h-6z" fill="#fff" stroke="#111" stroke-width="2" stroke-linejoin="round"/></svg><b>ALB APPAREL</b></div>
+    <span class="eyebrow">Admin access</span>
+    <h1>Sign in</h1>
+    <label class="field"><span>Email</span><input id="loginEmail" type="email" autocomplete="username" required></label>
+    <label class="field"><span>Password</span><input id="loginPass" type="password" autocomplete="current-password" required></label>
+    <p class="err" id="loginErr" role="alert"></p>
+    <button class="btn btn-red block" id="loginBtn" type="submit">Sign in</button>
+    <a class="back" href="/">← Back to catalog</a>
+  </form>
+</section>
+
+<!-- SIGNED IN BUT NOT ADMIN -->
+<section class="screen center" id="sDenied" hidden>
+  <div class="panel narrow">
+    <span class="eyebrow">Access denied</span>
+    <h1>Not an admin account</h1>
+    <p><b id="deniedEmail"></b> is signed in but is not on the admin list.</p>
+    <button class="btn btn-white block" id="deniedOut" type="button">Sign out</button>
+  </div>
+</section>
+
+<!-- APP -->
+<div class="app" id="sApp" hidden>
+  <aside class="side">
+    <a class="brand" href="#/overview"><svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true"><rect x="1.5" y="1.5" width="33" height="33" rx="6" fill="#D71920" stroke="#F5F0E6" stroke-width="3"/><path d="M11 9l-5 4 3 5 3-2v12h10V16l3 2 3-5-5-4-3 3h-6z" fill="#fff" stroke="#111" stroke-width="2" stroke-linejoin="round"/></svg><b>ALB<br>ADMIN</b></a>
+    <nav class="snav" aria-label="Admin">
+      <a href="#/overview" data-nav="overview">Overview</a>
+      <a href="#/designs" data-nav="designs">Designs</a>
+      <a href="#/categories" data-nav="categories">Categories</a>
+      <a href="/" target="_blank" rel="noopener">View catalog ↗</a>
+    </nav>
+    <div class="who"><span id="whoEmail"></span><button class="btn btn-white" id="signOut" type="button">Sign out</button></div>
+  </aside>
+  <main class="main" id="view" tabindex="-1"></main>
+</div>
+
+<!-- DESIGN FORM -->
+<dialog id="dDialog" aria-labelledby="dTitle">
+  <form id="dForm" novalidate>
+    <header class="dh"><h2 id="dTitle">Upload design</h2><button type="button" class="x" data-close aria-label="Close">✕</button></header>
+    <div class="dgrid">
+      <div class="dcol">
+        <div class="dz" id="dz" tabindex="0" role="button" aria-label="Choose design image">
+          <div class="frame"><img id="dPrev" alt="Image preview" hidden><div class="dz-empty" id="dzEmpty"><b>Drop image here</b><span>or click to choose</span></div></div>
+        </div>
+        <input type="file" id="dFile" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
+        <p class="hint" id="dFileInfo">PNG, JPG, JPEG or WEBP · max 5 MB · catalog ratio 4:5 (never cropped)</p>
+        <div class="progress" id="dProg" hidden><i id="dBar"></i><span id="dPct">0%</span></div>
+      </div>
+      <div class="dcol fields">
+        <label class="field"><span>Design name</span><input id="dName" maxlength="120" autocomplete="off"></label>
+        <label class="field"><span>Design code</span><input id="dCode" maxlength="40" autocomplete="off" placeholder="e.g. ALB-10"><small id="dCodeHint"></small></label>
+        <label class="field"><span>Category</span><select id="dCat"></select><small id="dCatHint"></small></label>
+        <label class="switch"><input type="checkbox" id="dPub"><i></i><span><b>Published</b><small>Visible in the public catalog</small></span></label>
+        <p class="err" id="dErr" role="alert"></p>
+      </div>
+    </div>
+    <footer class="df"><button type="button" class="btn btn-white" data-close>Cancel</button><button type="submit" class="btn btn-red" id="dSave">Save design</button></footer>
+  </form>
+</dialog>
+
+<!-- CATEGORY FORM -->
+<dialog id="cDialog" class="small" aria-labelledby="cTitle">
+  <form id="cForm" novalidate>
+    <header class="dh"><h2 id="cTitle">New category</h2><button type="button" class="x" data-close aria-label="Close">✕</button></header>
+    <div class="fields pad">
+      <label class="field"><span>Name</span><input id="cName" maxlength="60" autocomplete="off"></label>
+      <label class="field"><span>Slug</span><input id="cSlug" maxlength="60" autocomplete="off"><small>Lowercase letters, numbers and dashes.</small></label>
+      <label class="switch"><input type="checkbox" id="cActive" checked><i></i><span><b>Active</b><small>Hidden categories and their designs are not shown publicly</small></span></label>
+      <p class="err" id="cErr" role="alert"></p>
+    </div>
+    <footer class="df"><button type="button" class="btn btn-white" data-close>Cancel</button><button type="submit" class="btn btn-red" id="cSave">Save category</button></footer>
+  </form>
+</dialog>
+
+<!-- CATEGORY IN USE: DELETE OPTIONS -->
+<dialog id="cdDialog" class="small" aria-labelledby="cdTitle">
+  <form id="cdForm" novalidate>
+    <header class="dh"><h2 id="cdTitle">Category in use</h2><button type="button" class="x" data-close aria-label="Close">✕</button></header>
+    <div class="fields pad">
+      <p class="warn" id="cdMsg"></p>
+      <label class="radio"><input type="radio" name="cdMode" value="hide" checked><span><b>Hide category instead</b><small>Designs stay in the dashboard. The category and its designs disappear from the public catalog.</small></span></label>
+      <label class="radio"><input type="radio" name="cdMode" value="move"><span><b>Move designs, then delete</b><small>Move every design to another category and permanently delete this one.</small>
+        <select id="cdTarget" aria-label="Move designs to"></select></span></label>
+      <p class="err" id="cdErr" role="alert"></p>
+    </div>
+    <footer class="df"><button type="button" class="btn btn-white" data-close>Cancel</button><button type="submit" class="btn btn-red" id="cdApply">Apply</button></footer>
+  </form>
+</dialog>
+
+<!-- CONFIRM -->
+<dialog id="confirmDialog" class="small" aria-labelledby="confTitle">
+  <div class="dh"><h2 id="confTitle">Are you sure?</h2></div>
+  <div class="pad"><p id="confBody"></p><p class="err" id="confErr" role="alert"></p></div>
+  <footer class="df"><button type="button" class="btn btn-white" id="confNo">Cancel</button><button type="button" class="btn btn-red" id="confYes">Delete</button></footer>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/config.js"></script>
+<script src="/alb-core.js"></script>
+<script src="/admin/admin.js"></script>
+</body>
+</html>

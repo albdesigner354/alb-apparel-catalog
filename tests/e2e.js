@@ -1,0 +1,450 @@
+/* End-to-end test (Playwright + Chromium). Run:  node tests/e2e.js
+ * Uses tests/fake-supabase.js instead of a live Supabase project (see that file). */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+
+const ROOT = path.resolve(__dirname, '..');
+const FIX = path.join(__dirname, 'fixtures');
+const OUT = process.env.SHOTS || path.join(__dirname, 'shots');
+fs.mkdirSync(OUT, { recursive: true });
+const SB = 'https://test.supabase.co';
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' };
+
+/* ---- static server with the same rewrites a real host would have ---- */
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(req.url.split('?')[0]);
+  if (p.startsWith('/design/')) p = '/index.html';
+  if (p === '/admin' || p === '/admin/') p = '/admin/index.html';
+  if (p === '/') p = '/index.html';
+  const f = path.join(ROOT, p);
+  if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('nf'); }
+  res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' });
+  fs.createReadStream(f).pipe(res);
+});
+
+let pass = 0, failed = 0;
+const ok = (c, m) => { if (c) { pass++; console.log('  ✓', m); } else { failed++; console.log('  ✗ FAIL:', m); } };
+const section = (t) => console.log('\n' + t);
+
+(async () => {
+  await new Promise((r) => server.listen(0, r));
+  const BASE = `http://localhost:${server.address().port}`;
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE }).catch(() => {});
+
+  /* ---- fake backend plumbing ---- */
+  const storage = new Map();            // path -> {type, body}
+  const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+  const adminId = 'aaaaaaaa-0000-4000-8000-000000000001', userId = 'bbbbbbbb-0000-4000-8000-000000000002';
+  const seed = { categories: [], designs: [], admins: [adminId], users: [
+    { id: adminId, email: 'admin@alb.test', password: 'correct-horse' },
+    { id: userId, email: 'visitor@alb.test', password: 'letmein' }] };
+
+  await ctx.route('**/supabase-js@2.45.4/**', (r) => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, 'fake-supabase.js'), 'utf8') }));
+  await ctx.route('**/config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: `window.ALB_CONFIG={SUPABASE_URL:'${SB}',SUPABASE_ANON_KEY:'test-anon-key',BUCKET:'designs',TIMEZONE:'Asia/Jakarta',PUBLIC_ORIGIN:'https://design.myfont-byalbdesigner.my.id'};` }));
+  await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  await ctx.route(`${SB}/**`, async (r) => {
+    const req = r.request(), u = new URL(req.url()), m = req.method();
+    if (m === 'OPTIONS') return r.fulfill({ status: 204, headers: CORS });
+    const objPath = u.pathname.replace(/^\/storage\/v1\/object\/(public\/)?designs\/?/, '');
+    if (u.pathname.startsWith('/storage/v1/object/public/')) {
+      const o = storage.get(objPath);
+      return o ? r.fulfill({ status: 200, headers: CORS, contentType: o.type, body: o.body }) : r.fulfill({ status: 404, headers: CORS, body: 'nf' });
+    }
+    const auth = req.headers()['authorization'] || '';
+    if (auth !== 'Bearer fake-token-' + adminId) return r.fulfill({ status: 401, headers: CORS, contentType: 'application/json', body: JSON.stringify({ message: 'new row violates row-level security policy' }) });
+    if (m === 'POST') {
+      const type = req.headers()['content-type'];
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) return r.fulfill({ status: 415, headers: CORS, contentType: 'application/json', body: JSON.stringify({ message: 'mime type not supported' }) });
+      storage.set(objPath, { type, body: Buffer.from(req.postDataBuffer()) });
+      return r.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ Key: 'designs/' + objPath }) });
+    }
+    if (m === 'DELETE') {
+      JSON.parse(req.postData()).prefixes.forEach((p) => storage.delete(p));
+      return r.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: '[]' });
+    }
+    return r.fulfill({ status: 400, headers: CORS, body: '{}' });
+  });
+  await ctx.addInitScript(() => {
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function (body) {
+      if (body instanceof Blob) { body.arrayBuffer().then((b) => send.call(this, b)); return; }
+      return send.call(this, body);
+    };
+  });
+  await ctx.addInitScript((s) => { if (!localStorage.getItem('fake.db')) localStorage.setItem('fake.db', JSON.stringify(s)); }, seed);
+
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED|fonts/.test(m.text())) errors.push('console: ' + m.text()); });
+  const dbGet = () => page.evaluate(() => JSON.parse(localStorage.getItem('fake.db')));
+  const dbSet = (fn) => page.evaluate((src) => { const d = JSON.parse(localStorage.getItem('fake.db')); (new Function('d', src))(d); localStorage.setItem('fake.db', JSON.stringify(d)); }, fn.toString().replace(/^[^{]*\{/, '').replace(/\}$/, ''));
+  const names = () => page.$$eval('#grid .card h3', (e) => e.map((x) => x.textContent));
+  const opts = (sel) => page.$$eval(sel + ' option', (e) => e.map((x) => x.textContent));
+  const fx = (n) => path.join(FIX, n);
+
+  /* =============================================================== 1. PUBLIC EMPTY STATE */
+  section('1. Public catalog — empty state (no static data)');
+  await page.goto(BASE + '/');
+  await page.waitForSelector('#none:not([hidden])');
+  ok(await page.textContent('#none h2') === 'NO DESIGNS AVAILABLE', 'shows "NO DESIGNS AVAILABLE"');
+  ok((await page.textContent('#none p')).includes('New designs will appear here once uploaded.'), 'shows helper sentence');
+  ok(await page.$$eval('#grid .card', (e) => e.length) === 0, 'zero cards rendered');
+  ok(await page.isHidden('#toolbar'), 'filter toolbar hidden when there is nothing to filter');
+  ok(await page.isHidden('#heroMeta'), 'hero stats hidden when empty');
+  const srcs = ['index.html', 'script.js'].map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('');
+  ok(!/Midnight Sash|ALB-FB-001|Football Jersey|ALB-9\.jpg|assets\//.test(srcs), 'no demo names/codes/images remain in source');
+  ok(!fs.existsSync(path.join(ROOT, 'assets')), 'assets/ demo images deleted');
+  ok(!/fType|id="fSeason"|Popular/.test(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8') + fs.readFileSync(path.join(ROOT, 'script.js'), 'utf8')), 'Type / Season / Popular filter code removed');
+  await page.waitForTimeout(500); await page.locator('#catalog').screenshot({ path: `${OUT}/01-public-empty-desktop.png` });
+
+  /* =============================================================== 2. ADMIN AUTH */
+  section('2. Admin authentication');
+  await page.goto(BASE + '/admin/');
+  await page.waitForSelector('#sLogin:not([hidden])');
+  ok(await page.isHidden('#sApp'), 'unauthenticated visitor sees login, not the dashboard');
+  await page.fill('#loginEmail', 'admin@alb.test'); await page.fill('#loginPass', 'wrong');
+  await page.click('#loginBtn');
+  await page.waitForFunction(() => document.querySelector('#loginErr').textContent.length > 0);
+  ok((await page.textContent('#loginErr')).includes('Incorrect'), 'wrong password rejected');
+  await page.fill('#loginEmail', 'visitor@alb.test'); await page.fill('#loginPass', 'letmein');
+  await page.click('#loginBtn');
+  await page.waitForSelector('#sDenied:not([hidden])');
+  ok(await page.isHidden('#sApp'), 'valid account that is NOT an admin is denied');
+  await page.click('#deniedOut');
+  await page.waitForSelector('#sLogin:not([hidden])');
+  await page.fill('#loginEmail', 'admin@alb.test'); await page.fill('#loginPass', 'correct-horse');
+  await page.click('#loginBtn');
+  await page.waitForSelector('#sApp:not([hidden])');
+  ok(true, 'admin signs in');
+  await page.reload();
+  await page.waitForSelector('#sApp:not([hidden])');
+  ok(true, 'session persists across reload');
+  // server-side protection (does not rely on hidden buttons)
+  const anonWrite = await page.evaluate(async () => {
+    const c = window.ALB.client(false);
+    const a = await c.from('designs').insert({ name: 'x', code: 'HACK', category_id: 'x', image_url: 'x', image_path: 'x' });
+    const b = await c.from('categories').insert({ name: 'x', slug: 'x' });
+    return [a.error && a.error.code, b.error && b.error.code];
+  });
+  ok(anonWrite[0] === '42501' && anonWrite[1] === '42501', 'anonymous client cannot write (RLS emulation)');
+
+  /* =============================================================== 3. OVERVIEW EMPTY */
+  section('3. Overview — empty');
+  const stats0 = await page.$$eval('.stat b', (e) => e.map((x) => x.textContent));
+  ok(stats0.join(',') === '0,0,0,0', 'stats are 0/0/0/0 on an empty catalog');
+  await page.screenshot({ path: `${OUT}/02-admin-overview-empty.png` });
+
+  /* =============================================================== 4. CATEGORIES */
+  section('4. Category management');
+  await page.click('.snav [data-nav=categories]');
+  const addCat = async (name, active = true) => {
+    await page.click('[data-act=new-cat]');
+    await page.fill('#cName', name);
+    if (!active) await page.evaluate(() => { document.querySelector('#cActive').checked = false; });
+    await page.click('#cSave');
+    await page.waitForFunction(() => !document.querySelector('#cDialog').open);
+  };
+  await page.click('[data-act=new-cat]');
+  await page.fill('#cName', 'Class Jersey');
+  ok(await page.inputValue('#cSlug') === 'class-jersey', 'slug auto-generated from name');
+  await page.click('#cSave');
+  await page.waitForFunction(() => !document.querySelector('#cDialog').open);
+  await addCat('Football');
+  await addCat('Esports');
+  await addCat('Archive', false);
+  await page.click('[data-act=new-cat]'); await page.fill('#cName', 'football'); await page.click('#cSave');
+  ok((await page.textContent('#cErr')).includes('already exists'), 'duplicate category name (case-insensitive) rejected');
+  await page.click('#cDialog [data-close]');
+  let rows = await page.$$eval('.tbl tbody tr', (e) => e.map((r) => r.innerText.replace(/\s+/g, ' ')));
+  ok(rows.length === 4, '4 categories listed');
+  ok(rows.some((r) => /Archive/.test(r) && /hidden/i.test(r)), 'category status Hidden shown');
+  // edit
+  await page.click('tr:has-text("Esports") [data-act=edit-cat]');
+  await page.fill('#cName', 'E-Sports'); await page.fill('#cSlug', 'e-sports'); await page.click('#cSave');
+  await page.waitForFunction(() => !document.querySelector('#cDialog').open);
+  await page.waitForSelector('.tbl:has-text("E-Sports")'); ok(true, 'category edited');
+  await page.screenshot({ path: `${OUT}/03-admin-categories.png` });
+
+  /* =============================================================== 5. UPLOAD */
+  section('5. Upload design');
+  await page.click('.snav [data-nav=designs]');
+  await page.waitForSelector('#dGrid');
+  ok((await page.textContent('#dGrid')).includes('No designs yet'), 'designs page shows empty state');
+  await page.click('.ph [data-act=new-design]');
+  ok((await page.$$eval('#dCat option', (e) => e.map((x) => x.textContent))).join('|') === 'Select category…|Archive (hidden)|Class Jersey|E-Sports|Football', 'upload form category list comes from dashboard categories');
+  // validation
+  await page.click('#dSave');
+  ok((await page.textContent('#dErr')).includes('design name'), 'requires a name');
+  await page.setInputFiles('#dFile', { name: 'fake.png', mimeType: 'image/png', buffer: Buffer.from('this is not an image') });
+  await page.waitForFunction(() => /not a valid/.test(document.querySelector('#dFileInfo').textContent));
+  ok(true, 'fake image (wrong magic bytes) rejected');
+  await page.setInputFiles('#dFile', { name: 'anim.gif', mimeType: 'image/gif', buffer: Buffer.from('GIF89a') });
+  await page.waitForFunction(() => /Unsupported/.test(document.querySelector('#dFileInfo').textContent));
+  ok(true, 'GIF rejected');
+  await page.setInputFiles('#dFile', { name: 'big.png', mimeType: 'image/png', buffer: Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(5 * 1024 * 1024 + 10)]) });
+  await page.waitForFunction(() => /too large/.test(document.querySelector('#dFileInfo').textContent));
+  ok(true, 'file > 5 MB rejected');
+  // valid landscape → contain, no crop
+  await page.setInputFiles('#dFile', fx('landscape.png'));
+  await page.waitForFunction(() => !document.querySelector('#dPrev').hidden);
+  ok((await page.textContent('#dFileInfo')).includes('not 4:5'), 'non-4:5 image: warns it will not be cropped');
+  const fit = await page.$eval('#dPrev', (e) => getComputedStyle(e).objectFit);
+  ok(fit === 'contain', 'preview uses object-fit: contain');
+  const frame = await page.$eval('.frame', (e) => { const b = e.getBoundingClientRect(); return b.width / b.height; });
+  ok(Math.abs(frame - 0.8) < 0.02, 'preview frame is 4:5');
+  await page.screenshot({ path: `${OUT}/04-admin-upload-dialog.png` });
+
+  const upload = async ({ name, code, cat, file, pub = true }) => {
+    await page.click('.ph [data-act=new-design], #dGrid [data-act=new-design]');
+    await page.fill('#dName', name); await page.fill('#dCode', code);
+    await page.selectOption('#dCat', { label: cat });
+    await page.setInputFiles('#dFile', fx(file));
+    await page.waitForFunction(() => !document.querySelector('#dPrev').hidden);
+    await page.evaluate((p) => { document.querySelector('#dPub').checked = p; }, pub);
+    await page.click('#dSave');
+    await page.waitForFunction(() => !document.querySelector('#dDialog').open, null, { timeout: 8000 });
+  };
+  await page.click('#dDialog [data-close]');
+  await upload({ name: 'Zeta Home', code: 'alb-1', cat: 'Football', file: 'portrait-4x5.png' });
+  await page.waitForSelector('#dGrid:has-text("ALB-1")'); ok(true, 'design uploaded; code normalised to uppercase');
+  await upload({ name: 'Alpha Away', code: 'ALB-2', cat: 'Class Jersey', file: 'blue.jpg' });
+  await upload({ name: 'Midfield Draft', code: 'ALB-3', cat: 'Football', file: 'landscape.png', pub: false });
+  await upload({ name: 'Webp Test', code: 'ALB-4', cat: 'Football', file: 'green.webp' });
+  await page.waitForSelector('.dcard:has-text("Webp Test")');
+  ok(storage.size === 4, 'images actually stored in storage (4 objects), not browser memory');
+  const dbn = await dbGet();
+  ok(dbn.designs.length === 4 && dbn.designs.every((d) => d.image_url.startsWith(SB + '/storage/v1/object/public/designs/') && d.image_path), 'rows hold image_url + image_path');
+  // duplicate code
+  await page.click('.ph [data-act=new-design]');
+  await page.fill('#dName', 'Dupe'); await page.fill('#dCode', 'alb-2');
+  ok((await page.textContent('#dCodeHint')).includes('already in use'), 'duplicate design code flagged live');
+  await page.selectOption('#dCat', { label: 'Football' });
+  await page.setInputFiles('#dFile', fx('portrait-4x5.png'));
+  await page.waitForFunction(() => !document.querySelector('#dPrev').hidden);
+  await page.click('#dSave');
+  ok((await page.textContent('#dErr')).length > 0 && (await dbGet()).designs.length === 4, 'duplicate code blocked, nothing saved');
+  await page.fill('#dCode', 'bad code!');
+  ok((await page.textContent('#dCodeHint')).includes('Use letters'), 'invalid code characters flagged');
+  await page.click('#dDialog [data-close]');
+  ok(storage.size === 4, 'no orphan image left behind by cancelled/blocked upload');
+  await page.screenshot({ path: `${OUT}/05-admin-designs.png`, fullPage: true });
+
+  // second-year / third-year data: simulate uploads in other years
+  await dbSet(() => {
+    const first = d.designs[0];
+    const mk = (n, code, iso, catId) => d.designs.push(Object.assign({}, first, { id: 'seed-' + code, name: n, code, uploaded_at: iso, created_at: iso, category_id: catId, published: true }));
+    const cj = d.categories.find((c) => c.name === 'Class Jersey').id;
+    mk('Old Classic', 'ALB-OLD', '2025-03-10T08:00:00Z', cj);
+    mk('Future Drop', 'ALB-NEW', '2027-01-15T08:00:00Z', first.category_id);
+  });
+
+  /* =============================================================== 6. PUBLIC INTEGRATION */
+  section('6. Public catalog reads live data');
+  await page.goto(BASE + '/');
+  await page.waitForSelector('#grid .card');
+  let n = await names();
+  ok(n.length === 5 && !n.includes('Midfield Draft'), `shows 5 published designs, draft hidden → ${n.join(', ')}`);
+  ok(JSON.stringify(await opts('#fYear')) === '["All","2027","2026","2025"]', 'YEAR filter: only years with designs, newest first → ' + (await opts('#fYear')).join(','));
+  ok(JSON.stringify(await opts('#fCat')) === '["All","Class Jersey","Football"]', 'Category filter: only categories with live designs (not Esports/Archive) → ' + (await opts('#fCat')).join(','));
+  ok(await page.$('#fType') === null, 'no Type filter in the UI');
+  ok(JSON.stringify(await opts('#fSort')) === '["Latest","Oldest","A–Z","Z–A"]', 'Sort options are Latest/Oldest/A–Z/Z–A');
+  ok((await page.textContent('#statCount')) === '5' && (await page.textContent('#statCats')) === '2', 'hero stats are real (5 designs / 2 categories)');
+  ok(n[0] === 'Future Drop' && n[n.length - 1] === 'Old Classic', 'Latest: 2027 first, 2025 last');
+  await page.selectOption('#fSort', 'oldest'); n = await names();
+  ok(n[0] === 'Old Classic' && n[n.length - 1] === 'Future Drop', 'Oldest works');
+  await page.selectOption('#fSort', 'az'); n = await names();
+  ok(JSON.stringify(n) === JSON.stringify([...n].sort((a, b) => a.localeCompare(b))) && n[0] === 'Alpha Away', 'A–Z works → ' + n.join(', '));
+  await page.selectOption('#fSort', 'za'); n = await names();
+  ok(n[0] === 'Zeta Home' && n[n.length - 1] === 'Alpha Away', 'Z–A works → ' + n.join(', '));
+  await page.selectOption('#fSort', 'latest');
+  await page.selectOption('#fYear', '2025'); n = await names();
+  ok(JSON.stringify(n) === '["Old Classic"]', 'YEAR=2025 filters correctly');
+  await page.selectOption('#fYear', 'all'); await page.selectOption('#fCat', { label: 'Class Jersey' }); n = await names();
+  ok(n.length === 2, 'Category=Class Jersey filters correctly → ' + n.join(', '));
+  await page.fill('#search', 'alb-old'); n = await names();
+  ok(JSON.stringify(n) === '["Old Classic"]', 'search by code works');
+  await page.fill('#search', 'zzz');
+  ok(await page.isVisible('#empty'), '"no match" state works');
+  await page.click('#reset');
+  ok((await names()).length === 5, 'Reset filters restores everything');
+  const imgFit = await page.$eval('#grid .card-img img', (e) => getComputedStyle(e).objectFit);
+  ok(imgFit === 'contain', 'catalog cards use object-fit: contain (no cropping)');
+  ok(await page.$$eval('#grid img', (els) => els.every((i) => i.complete && i.naturalWidth > 0)), 'all catalog images actually load from storage');
+  await page.waitForTimeout(900); await page.locator('#catalog').screenshot({ path: `${OUT}/06-public-catalog-desktop.png` });
+
+  /* ---- share URL + WhatsApp ---- */
+  section('7. Detail modal / share / shareable URL');
+  await page.click('#grid .card:has-text("Zeta Home")');
+  ok(await page.isVisible('#modal') && (await page.textContent('#mName')) === 'Zeta Home', 'detail modal opens');
+  ok(new URL(page.url()).pathname === '/design/ALB-1', 'URL becomes /design/ALB-1');
+  await page.click('#requestBtn');
+  const wa = await page.getAttribute('#whatsappLink', 'href');
+  ok(wa.startsWith('https://wa.me/?text=') && decodeURIComponent(wa).includes('/design/ALB-1') && decodeURIComponent(wa).includes('ALB-1 dari ALB APPAREL'), 'WhatsApp share link intact');
+  await page.click('#copyLink');
+  await page.waitForFunction(() => document.querySelector('#shareStatus').textContent.length > 0);
+  ok((await page.textContent('#shareStatus')).includes('copied') || (await page.textContent('#shareStatus')).includes('Unable'), 'Copy link gives feedback: ' + (await page.textContent('#shareStatus')));
+  await page.click('#closeShare'); await page.keyboard.press('Escape');
+  await page.waitForFunction(() => location.pathname === '/').catch(() => {}); ok(new URL(page.url()).pathname === '/', 'closing modal resets URL');
+  await page.goto(BASE + '/design/alb-2');
+  await page.waitForSelector('#modal[open]');
+  ok((await page.textContent('#mName')) === 'Alpha Away', 'deep link /design/alb-2 opens the right design (case-insensitive)');
+  await page.goto(BASE + '/design/ALB-3');   // draft
+  await page.waitForSelector('#toast.show');
+  ok(!(await page.$('#modal[open]')) && (await page.textContent('#toast')).includes('not available'), 'deep link to an UNPUBLISHED design is not exposed');
+
+  /* =============================================================== 8. ADMIN EDIT / PUBLISH / DELETE */
+  section('8. Edit / publish / delete propagate to the public catalog');
+  await page.goto(BASE + '/admin/');
+  await page.waitForSelector('#sApp:not([hidden])');
+  await page.click('.snav [data-nav=designs]');
+  // filters in admin
+  await page.selectOption('#fyear', '2025');
+  ok((await page.$$('.dcard')).length === 1, 'admin year filter');
+  await page.selectOption('#fyear', 'all'); await page.selectOption('#fstatus', 'draft');
+  ok((await page.$$('.dcard')).length === 1, 'admin status filter (draft)');
+  await page.selectOption('#fstatus', 'all'); await page.fill('#fq', 'webp');
+  ok((await page.$$('.dcard')).length === 1, 'admin search');
+  await page.fill('#fq', '');
+  // edit name + category + image
+  const oldPath = (await dbGet()).designs.find((d) => d.code === 'ALB-1').image_path;
+  await page.click('.dcard:has-text("Zeta Home") [data-act=edit-design]');
+  ok(await page.inputValue('#dName') === 'Zeta Home' && (await page.getAttribute('#dPrev', 'src')).includes(oldPath), 'edit form pre-filled incl. current image');
+  await page.fill('#dName', 'Zeta Renamed');
+  await page.selectOption('#dCat', { label: 'Class Jersey' });
+  await page.setInputFiles('#dFile', fx('blue.jpg'));
+  await page.waitForFunction(() => /blue\.jpg/.test(document.querySelector('#dFileInfo').textContent));
+  await page.click('#dSave');
+  await page.waitForFunction(() => !document.querySelector('#dDialog').open);
+  const e1 = (await dbGet()).designs.find((d) => d.code === 'ALB-1');
+  ok(e1.name === 'Zeta Renamed' && e1.image_path !== oldPath, 'edit saved (name, category, new image)');
+  ok(!storage.has(oldPath) && storage.has(e1.image_path), 'replaced image: old file removed from storage, new one stored');
+  // edit keeps own code without false "duplicate"
+  await page.click('.dcard:has-text("Zeta Renamed") [data-act=edit-design]');
+  ok((await page.textContent('#dCodeHint')) === '', 'editing a design does not flag its own code as duplicate');
+  await page.click('#dDialog [data-close]');
+  // publish toggle
+  await page.click('.dcard:has-text("Webp Test") [data-act=toggle-pub]');
+  await page.waitForSelector('.dcard:has-text("Webp Test") .pill:has-text("Draft")');
+  ok(true, 'unpublish via toggle');
+  await page.click('.dcard:has-text("Midfield Draft") [data-act=toggle-pub]');
+  await page.waitForSelector('.dcard:has-text("Midfield Draft") .pill:has-text("Published")');
+  ok(true, 'publish via toggle');
+  // public reflects
+  const pub = await ctx.newPage();
+  await pub.goto(BASE + '/');
+  await pub.waitForSelector('#grid .card');
+  let pn = await pub.$$eval('#grid .card h3', (e) => e.map((x) => x.textContent));
+  ok(pn.includes('Zeta Renamed') && !pn.includes('Zeta Home'), 'public: renamed design shows new name');
+  ok(!pn.includes('Webp Test') && pn.includes('Midfield Draft'), 'public: unpublished hidden, newly published visible');
+  const catOpts = await pub.$$eval('#fCat option', (e) => e.map((x) => x.textContent));
+  ok(JSON.stringify(catOpts) === '["All","Class Jersey","Football"]', 'public: category filter follows changes → ' + catOpts.join(','));
+  await pub.selectOption('#fCat', { label: 'Class Jersey' });
+  pn = await pub.$$eval('#grid .card h3', (e) => e.map((x) => x.textContent));
+  ok(pn.includes('Zeta Renamed'), 'public: design moved to new category appears under it');
+  // delete design with confirmation
+  await page.click('.dcard:has-text("Midfield Draft") [data-act=del-design]');
+  ok(await page.isVisible('#confirmDialog'), 'confirmation modal shown before delete');
+  await page.click('#confNo');
+  ok((await dbGet()).designs.some((d) => d.code === 'ALB-3'), 'cancel keeps the design');
+  const delPath = (await dbGet()).designs.find((d) => d.code === 'ALB-3').image_path;
+  await page.click('.dcard:has-text("Midfield Draft") [data-act=del-design]');
+  await page.click('#confYes');
+  await page.waitForFunction(() => !document.querySelector('#confirmDialog').open);
+  await page.waitForFunction(() => !document.body.innerText.includes('Midfield Draft'));
+  ok(!(await dbGet()).designs.some((d) => d.code === 'ALB-3'), 'design deleted from database');
+  ok(!storage.has(delPath), 'its image was removed from storage');
+  await pub.reload(); await pub.waitForSelector('#grid .card');
+  ok(!(await pub.$$eval('#grid .card h3', (e) => e.map((x) => x.textContent))).includes('Midfield Draft'), 'public: deleted design gone');
+  await pub.close();
+
+  /* =============================================================== 9. CATEGORY DELETE RULES */
+  section('9. Category delete rules');
+  await page.click('.snav [data-nav=categories]');
+  await page.click('tr:has-text("Football") [data-act=del-cat]');
+  ok(await page.isVisible('#cdDialog') && (await page.textContent('#cdMsg')).includes('used by'), 'category in use → warning dialog (no silent delete)');
+  await page.click('#cdForm label:has([value=hide])'); await page.click('#cdApply');
+  await page.waitForFunction(() => !document.querySelector('#cdDialog').open);
+  ok((await dbGet()).categories.find((c) => c.name === 'Football').active === false, '"Hide instead" sets status Hidden');
+  const p2 = await ctx.newPage(); await p2.goto(BASE + '/'); await p2.waitForSelector('#grid .card');
+  ok(!(await p2.$$eval('#fCat option', (e) => e.map((x) => x.textContent))).includes('Football'), 'public: hidden category disappears from filter');
+  ok(!(await p2.$$eval('#grid .card .tag', (e) => e.map((x) => x.textContent))).includes('Football'), 'public: designs in hidden category are not shown');
+  await p2.close();
+  await page.click('tr:has-text("Football") [data-act=del-cat]');
+  await page.click('#cdForm label:has([value=move]) b');
+  await page.selectOption('#cdTarget', { label: 'Class Jersey' });
+  await page.click('#cdApply');
+  await page.waitForFunction(() => !document.querySelector('#cdDialog').open);
+  const d9 = await dbGet();
+  ok(!d9.categories.some((c) => c.name === 'Football') && d9.designs.every((d) => d.category_id !== undefined && d9.categories.some((c) => c.id === d.category_id)), '"Move then delete": category gone, no orphan designs');
+  await page.click('tr:has-text("Archive") [data-act=del-cat]');
+  ok(await page.isVisible('#confirmDialog'), 'unused category → simple confirm');
+  await page.click('#confYes');
+  await page.waitForFunction(() => !document.querySelector('#confirmDialog').open);
+  ok(!(await dbGet()).categories.some((c) => c.name === 'Archive'), 'unused category deleted');
+
+  /* =============================================================== 10. OVERVIEW WITH DATA */
+  section('10. Overview with data');
+  await page.click('.snav [data-nav=overview]');
+  await page.waitForSelector('.stat b');
+  const d10 = await dbGet();
+  const st = await page.$$eval('.stat b', (e) => e.map((x) => +x.textContent));
+  const pubCount = d10.designs.filter((d) => d.published).length;
+  ok(st[0] === d10.designs.length && st[1] === d10.categories.length && st[3] === pubCount, `stats match DB (${st.join('/')})`);
+  ok((await page.$$('.li')).length === Math.min(5, d10.designs.length), 'Recent uploads list present');
+  ok(await page.isVisible('text=Quick actions') && await page.isVisible('text=Catalog management'), 'Quick Actions + Catalog Management sections');
+  await page.screenshot({ path: `${OUT}/07-admin-overview.png`, fullPage: true });
+
+  /* =============================================================== 11. SIGN OUT */
+  section('11. Sign out');
+  await page.click('#signOut');
+  await page.waitForSelector('#sLogin:not([hidden])');
+  await page.goto(BASE + '/admin/#/designs');
+  await page.waitForSelector('#sLogin:not([hidden])');
+  ok(await page.isHidden('#sApp'), 'after sign-out /admin#/designs requires login again');
+
+  /* =============================================================== 12. RESPONSIVE */
+  section('12. Responsive');
+  const mob = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true });
+  await mob.route('**/supabase-js@2.45.4/**', (r) => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, 'fake-supabase.js'), 'utf8') }));
+  await mob.route('**/config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: `window.ALB_CONFIG={SUPABASE_URL:'${SB}',SUPABASE_ANON_KEY:'k',BUCKET:'designs',TIMEZONE:'Asia/Jakarta'};` }));
+  await mob.route(/fonts\./, (r) => r.abort());
+  await mob.route(`${SB}/**`, (r) => { const o = storage.get(new URL(r.request().url()).pathname.replace(/^\/storage\/v1\/object\/public\/designs\//, '')); o ? r.fulfill({ contentType: o.type, body: o.body, headers: CORS }) : r.fulfill({ status: 404, headers: CORS, body: '' }); });
+  const dump = await page.evaluate(() => localStorage.getItem('fake.db'));
+  await mob.addInitScript((s) => localStorage.setItem('fake.db', s), dump);
+  const mp = await mob.newPage();
+  await mp.goto(BASE + '/'); await mp.waitForSelector('#grid .card');
+  const ov = await mp.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  ok(ov <= 0, 'public mobile: no horizontal overflow');
+  await mp.waitForTimeout(900); await mp.evaluate(() => document.querySelector('#catalog').scrollIntoView()); await mp.screenshot({ path: `${OUT}/08-public-mobile.png` });
+  await mp.click('#burger'); ok(await mp.isVisible('#nav'), 'mobile menu opens');
+  const ap = await mob.newPage();
+  await ap.addInitScript(() => localStorage.setItem('fake.session', JSON.stringify({ access_token: 'fake-token-aaaaaaaa-0000-4000-8000-000000000001', user: { id: 'aaaaaaaa-0000-4000-8000-000000000001', email: 'admin@alb.test' } })));
+  await ap.goto(BASE + '/admin/#/designs'); await ap.waitForSelector('.dcard');
+  const ov2 = await ap.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  ok(ov2 <= 0, 'admin mobile: no horizontal overflow');
+  await ap.screenshot({ path: `${OUT}/09-admin-mobile.png` });
+  await ap.click('[data-act=new-design]');
+  await ap.screenshot({ path: `${OUT}/10-admin-mobile-dialog.png` });
+
+  /* =============================================================== 13. UNCONFIGURED */
+  section('13. Unconfigured deployment degrades gracefully');
+  const raw = await browser.newContext();
+  await raw.route(/fonts\./, (r) => r.abort());
+  await raw.route('**/supabase-js@2.45.4/**', (r) => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, 'fake-supabase.js'), 'utf8') }));
+  const rp = await raw.newPage();
+  await rp.goto(BASE + '/'); await rp.waitForSelector('#error:not([hidden])');
+  ok((await rp.textContent('#errorMsg')).includes('not connected'), 'public site shows a clear message instead of crashing');
+  await rp.goto(BASE + '/admin/'); await rp.waitForSelector('#sSetup:not([hidden])');
+  ok(true, 'admin shows setup-required screen');
+
+  console.log(`\n${errors.length ? 'Runtime errors:\n' + errors.join('\n') : 'No unexpected console/page errors.'}`);
+  ok(errors.length === 0, 'no unexpected runtime errors');
+  console.log(`\n${pass} passed, ${failed} failed`);
+  await browser.close(); server.close();
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(2); });

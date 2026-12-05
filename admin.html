@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>ALB APPAREL — Admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&family=Unbounded:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+
+<!-- LOGIN -->
+<main class="login" id="login" hidden>
+  <form class="panel login-card" id="loginForm" novalidate>
+    <p class="brand"><span class="mark"></span>ALB APPAREL</p>
+    <h1>Admin Login</h1>
+    <p class="demo-note" id="demoNote" hidden><b>Demo mode.</b> Supabase is not configured in <code>config.js</code>, so data stays in this browser only. Not secure — for previewing the dashboard.</p>
+    <div id="credFields">
+      <label class="field">Email<input id="email" type="email" autocomplete="username" required></label>
+      <label class="field">Password<input id="password" type="password" autocomplete="current-password" required></label>
+    </div>
+    <p class="form-error" id="loginError" role="alert"></p>
+    <button class="btn btn-red block" id="loginSubmit" type="submit">Sign in</button>
+    <a class="back" href="index.html">← Back to catalog</a>
+  </form>
+</main>
+
+<!-- APP -->
+<div class="app" id="app" hidden>
+  <aside class="side">
+    <p class="brand"><span class="mark"></span>ALB APPAREL</p>
+    <nav class="side-nav" aria-label="Admin">
+      <button class="nav-btn" data-view="overview" type="button">Overview</button>
+      <button class="nav-btn" data-view="designs" type="button">Designs</button>
+      <button class="nav-btn" data-view="categories" type="button">Categories</button>
+    </nav>
+    <div class="side-foot">
+      <a class="btn btn-w btn-sm" href="index.html" target="_blank" rel="noopener">View catalog ↗</a>
+      <button class="btn btn-k btn-sm" id="signOut" type="button">Sign out</button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="top">
+      <h1 id="viewTitle">Overview</h1>
+      <span class="badge" id="modeBadge"></span>
+    </header>
+
+    <!-- OVERVIEW -->
+    <section id="v-overview" data-view hidden>
+      <div class="stats">
+        <article class="stat stat-red"><p>Total Designs</p><b id="stDesigns">0</b></article>
+        <article class="stat"><p>Total Categories</p><b id="stCats">0</b></article>
+        <article class="stat"><p>Recently Uploaded <small>(30 days)</small></p><b id="stRecent">0</b></article>
+        <article class="stat"><p>Published Designs</p><b id="stPub">0</b></article>
+      </div>
+      <div class="two">
+        <section class="panel">
+          <h2>Recent Uploads</h2>
+          <ul class="recent" id="recentList"></ul>
+        </section>
+        <section class="panel">
+          <h2>Quick Actions</h2>
+          <div class="actions">
+            <button class="btn btn-red" id="qaUpload" type="button">+ Upload design</button>
+            <button class="btn btn-w" id="qaCategory" type="button">+ New category</button>
+            <a class="btn btn-w" href="index.html" target="_blank" rel="noopener">Open public catalog ↗</a>
+          </div>
+        </section>
+      </div>
+      <section class="panel">
+        <h2>Catalog Management</h2>
+        <div class="mgmt" id="mgmt"></div>
+      </section>
+    </section>
+
+    <!-- DESIGNS -->
+    <section id="v-designs" data-view hidden>
+      <div class="bar">
+        <label class="field grow">Search<input id="dSearch" type="search" placeholder="Name or code…"></label>
+        <label class="field">Category<select id="dCat"></select></label>
+        <label class="field">Year<select id="dYear"></select></label>
+        <label class="field">Status<select id="dStatus"><option value="all">All</option><option value="pub">Published</option><option value="draft">Unpublished</option></select></label>
+        <button class="btn btn-red" id="dUpload" type="button">+ Upload design</button>
+      </div>
+      <p class="count" id="dCount"></p>
+      <div class="dgrid" id="dGrid"></div>
+      <p class="empty-note" id="dEmpty" hidden></p>
+    </section>
+
+    <!-- CATEGORIES -->
+    <section id="v-categories" data-view hidden>
+      <div class="bar"><p class="grow hint">Categories created here feed the upload form, the edit form and the public catalog filter.</p><button class="btn btn-red" id="cNew" type="button">+ New category</button></div>
+      <div class="panel tablewrap">
+        <table>
+          <thead><tr><th>Name</th><th>Slug</th><th>Status</th><th>Designs</th><th class="r">Actions</th></tr></thead>
+          <tbody id="cBody"></tbody>
+        </table>
+      </div>
+      <p class="empty-note" id="cEmpty" hidden>No categories yet. Create the first one to start uploading designs.</p>
+    </section>
+  </div>
+</div>
+
+<!-- DESIGN FORM -->
+<dialog id="designDlg" aria-labelledby="dfTitle">
+  <form id="designForm" novalidate>
+    <h2 id="dfTitle">Upload design</h2>
+    <label class="field">Design Name<input id="dfName" maxlength="80" required></label>
+    <label class="field">Design Code<input id="dfCode" maxlength="40" required placeholder="e.g. ALB-001">
+      <small>Unique. Letters, numbers, dot, dash, underscore — used in the share link.</small></label>
+    <label class="field">Category<select id="dfCat" required></select><small id="dfCatHint"></small></label>
+    <div class="field">Design Image
+      <label class="drop" id="dfDrop">
+        <input id="dfFile" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp">
+        <span class="prev" id="dfPrev"><img id="dfPreview" alt="" hidden><em id="dfPlaceholder">Click or drop an image<br><small>PNG · JPG · JPEG · WEBP</small></em></span>
+      </label>
+      <small id="dfNote">Shown at 4:5 (1080 × 1350 recommended). Other ratios are never cropped.</small>
+    </div>
+    <label class="check"><input id="dfPublished" type="checkbox"> Published <small>(visible in the public catalog)</small></label>
+    <div class="progress" id="dfProgress" hidden><i id="dfBar"></i></div>
+    <p class="form-error" id="dfError" role="alert"></p>
+    <div class="dlg-actions"><button class="btn btn-w" id="dfCancel" type="button">Cancel</button><button class="btn btn-red" id="dfSave" type="submit">Save design</button></div>
+  </form>
+</dialog>
+
+<!-- CATEGORY FORM -->
+<dialog id="catDlg" aria-labelledby="cfTitle">
+  <form id="catForm" novalidate>
+    <h2 id="cfTitle">New category</h2>
+    <label class="field">Name<input id="cfName" maxlength="40" required></label>
+    <label class="field">Slug<input id="cfSlug" maxlength="48" required><small>Lowercase letters, numbers and dashes.</small></label>
+    <label class="check"><input id="cfActive" type="checkbox" checked> Active <small>(shown in the public filter when it has published designs)</small></label>
+    <p class="form-error" id="cfError" role="alert"></p>
+    <div class="dlg-actions"><button class="btn btn-w" id="cfCancel" type="button">Cancel</button><button class="btn btn-red" type="submit" id="cfSave">Save category</button></div>
+  </form>
+</dialog>
+
+<!-- CONFIRM -->
+<dialog id="confirmDlg" aria-labelledby="cdTitle">
+  <div class="confirm">
+    <h2 id="cdTitle"></h2>
+    <p id="cdMsg"></p>
+    <div class="dlg-actions"><button class="btn btn-w" id="cdCancel" type="button">Cancel</button><button class="btn btn-danger" id="cdOk" type="button">Delete</button></div>
+  </div>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="config.js"></script>
+<script src="data.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

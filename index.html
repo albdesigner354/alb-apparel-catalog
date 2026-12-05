@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ALB APPAREL — Jersey Design Catalog</title>
+<meta name="description" content="Curated archive of jersey concepts, sportswear graphics, and creative apparel designs by ALB APPAREL.">
+<script>
+  (() => {
+    const base = document.createElement('base');
+    base.href = location.protocol === 'file:' ? new URL('.', location.href).href : `${location.origin}/`;
+    document.head.appendChild(base);
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Unbounded:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="shell" id="top">
+
+  <!-- HEADER -->
+  <header class="head">
+    <a class="logo" href="#top" aria-label="ALB APPAREL home">
+      <svg class="logo-mark" viewBox="0 0 36 36" aria-hidden="true"><rect x="1.5" y="1.5" width="33" height="33" rx="6" fill="#D71920" stroke="#111" stroke-width="3"/><path d="M11 9l-5 4 3 5 3-2v12h10V16l3 2 3-5-5-4-3 3h-6z" fill="#fff" stroke="#111" stroke-width="2" stroke-linejoin="round"/></svg>
+      <span>ALB APPAREL</span>
+    </a>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="#catalog">Catalog</a>
+      <a href="#about">About</a>
+      <a href="#contact">Contact</a>
+    </nav>
+    <a class="btn btn-red head-cta" href="#catalog">Explore Designs</a>
+    <button class="burger" id="burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav">
+      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16" stroke="#111" stroke-width="2.4" stroke-linecap="square"/></svg>
+    </button>
+  </header>
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="hero-copy">
+      <h1>Discover Your<br>Next <span class="hl">Jersey Design.</span></h1>
+      <p class="lead">Explore our curated archive of jersey concepts, sportswear graphics, and creative apparel designs.</p>
+      <div class="hero-actions">
+        <a class="btn btn-white" href="#catalog">Browse catalog</a>
+        <a class="btn btn-red" href="#contact">Request a design</a>
+      </div>
+      <p class="hero-meta" id="heroMeta" hidden><b id="statCount">0</b> designs &nbsp;·&nbsp; <b id="statCats">0</b> <span id="statCatsLbl">categories</span> &nbsp;·&nbsp; 4:5 previews</p>
+    </div>
+
+    <div class="hero-art" aria-hidden="true">
+      <svg viewBox="0 0 560 460" fill="none" stroke="#111" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="440" cy="120" r="64" fill="#D71920" stroke="none"/>
+        <path d="M30 440L430 150H520Q535 150 535 165V250"/>
+        <path d="M120 445L330 285" stroke-width="4"/>
+        <polygon points="170,285 380,285 410,250 200,250" fill="#111"/>
+        <g transform="translate(135,5) scale(1.4)">
+          <path d="M70 14L50 22L8 52L26 88L48 74V206H152V74L174 88L192 52L150 22L130 14Q100 42 70 14Z" fill="#fff" stroke-width="3.4"/>
+          <polygon points="48,62 152,166 152,202 48,98" fill="#D71920" stroke="none"/>
+          <path d="M50 22L8 52L26 88L48 74Z" fill="#111" stroke-width="3.4"/>
+          <path d="M150 22L192 52L174 88L152 74Z" fill="#111" stroke-width="3.4"/>
+          <path d="M70 14Q100 42 130 14" stroke-width="3.4"/>
+          <path d="M48 74V206H152V74" stroke-width="3.4"/>
+          <text x="100" y="64" text-anchor="middle" font-family="Unbounded,sans-serif" font-weight="700" font-size="38" fill="#111" stroke="none">10</text>
+        </g>
+        <polygon points="170,285 200,250 150,222 118,258" fill="#fff"/>
+        <polygon points="380,285 410,250 462,226 436,264" fill="#fff"/>
+        <rect x="170" y="285" width="210" height="135" fill="#D71920"/>
+        <rect x="318" y="305" width="34" height="16" fill="#111" stroke="none"/>
+        <circle cx="118" cy="92" r="26" fill="#F5F0E6"/>
+        <path d="M96 190v22M85 201h22M498 78v22M487 89h22"/>
+        <path d="M60 330l14 14M74 330L60 344" stroke-width="4"/>
+      </svg>
+    </div>
+  </section>
+
+  <!-- CATALOG -->
+  <section id="catalog" class="catalog">
+    <div class="toolbar" id="toolbar" hidden>
+      <label class="search">
+        <span class="sr">Search designs</span>
+        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="#111" stroke-width="2.4"/><path d="M13 13l4 4" stroke="#111" stroke-width="2.4" stroke-linecap="square"/></svg>
+        <input id="search" type="search" placeholder="Search design name or code…" autocomplete="off">
+      </label>
+      <div class="filters">
+        <label class="sel"><span>Year</span><select id="fYear"></select></label>
+        <label class="sel"><span>Category</span><select id="fCat"></select></label>
+        <label class="sel sort"><span>Sort</span>
+          <select id="fSort">
+            <option value="latest">Latest</option>
+            <option value="oldest">Oldest</option>
+            <option value="az">A–Z</option>
+            <option value="za">Z–A</option>
+          </select>
+        </label>
+      </div>
+    </div>
+
+    <!-- loading skeleton -->
+    <div class="grid skeleton" id="loading" aria-hidden="true"></div>
+
+    <!-- list -->
+    <div id="listWrap" hidden>
+      <p class="count" id="count" aria-live="polite"></p>
+      <div class="grid" id="grid"></div>
+      <div class="empty" id="empty" hidden>
+        <p>No designs match your filters.</p>
+        <button class="btn btn-white" id="reset" type="button">Reset filters</button>
+      </div>
+      <div class="more"><button class="btn btn-white" id="more" type="button">Load more</button></div>
+    </div>
+
+    <!-- no designs published yet -->
+    <div class="none" id="none" hidden>
+      <svg class="none-art" viewBox="0 0 260 220" aria-hidden="true" fill="none" stroke="#111" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M80 28L60 36L18 66L36 102L58 88V200H162V88L184 102L202 66L160 36L140 28Q110 56 80 28Z" transform="translate(12 10)" fill="#111"/>
+        <path d="M80 28L60 36L18 66L36 102L58 88V200H162V88L184 102L202 66L160 36L140 28Q110 56 80 28Z" fill="#F5F0E6"/>
+        <path d="M80 28Q110 56 140 28"/>
+        <rect x="78" y="100" width="64" height="62" stroke-dasharray="3 10" stroke-width="4"/>
+        <g transform="rotate(-10 196 40)"><rect x="150" y="20" width="92" height="40" fill="#D71920" stroke-width="4"/><text x="196" y="48" text-anchor="middle" font-family="Unbounded,sans-serif" font-weight="800" font-size="19" fill="#fff" stroke="none">EMPTY</text></g>
+      </svg>
+      <h2>NO DESIGNS AVAILABLE</h2>
+      <p>New designs will appear here once uploaded.</p>
+    </div>
+
+    <!-- load error -->
+    <div class="none error" id="error" hidden>
+      <h2>CATALOG UNAVAILABLE</h2>
+      <p id="errorMsg">We couldn't load the catalog right now.</p>
+      <button class="btn btn-red" id="retry" type="button">Try again</button>
+    </div>
+  </section>
+
+  <!-- FOOTER -->
+  <footer class="foot">
+    <section id="about"><h2>About</h2><p>ALB APPAREL is a custom jersey and sportswear design studio.</p></section>
+    <section id="contact"><h2>Contact</h2><p>Request a design from any card in the catalog.</p></section>
+    <p class="copy">© <span id="year"></span> ALB APPAREL</p>
+  </footer>
+</div>
+
+<!-- DETAIL MODAL -->
+<dialog id="modal" aria-labelledby="mName">
+  <button class="close" id="closeModal" type="button" aria-label="Close details">
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 3l12 12M15 3L3 15" stroke="#111" stroke-width="2.6" stroke-linecap="square"/></svg>
+  </button>
+  <div class="m-grid">
+    <div class="m-main" id="mMain"></div>
+    <div class="m-info">
+      <span class="tag" id="mCat"></span>
+      <h2 id="mName"></h2>
+      <p class="m-code" id="mCode"></p>
+      <button class="btn btn-red block" id="requestBtn" type="button">Request this design</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- SHARE DESIGN MODAL -->
+<dialog id="shareModal" class="share-dialog" aria-labelledby="shareTitle">
+  <button class="close" id="closeShareIcon" type="button" aria-label="Close share dialog">
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 3l12 12M15 3L3 15" stroke="#111" stroke-width="2.6" stroke-linecap="square"/></svg>
+  </button>
+  <div class="share-content">
+    <h2 id="shareTitle">Design Ready to Share</h2>
+    <p>Share this design with your team or customer.</p>
+    <dl class="share-details">
+      <div><dt>Design</dt><dd id="shareName"></dd></div>
+      <div><dt>Design code</dt><dd id="shareCode"></dd></div>
+    </dl>
+    <div class="share-actions">
+      <button class="btn btn-red block" id="copyLink" type="button">Copy Link</button>
+      <a class="btn btn-black block" id="whatsappLink" target="_blank" rel="noopener noreferrer">Share to WhatsApp</a>
+      <button class="btn btn-white block" id="closeShare" type="button">Close</button>
+    </div>
+    <p class="share-status" id="shareStatus" role="status" aria-live="polite"></p>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="alb-core.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
