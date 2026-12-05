@@ -11,7 +11,7 @@
   const rls = () => ({ code: '42501', message: 'new row violates row-level security policy' });
 
   function createClient(url, key, opts) {
-    const persist = !!(opts && opts.auth && opts.auth.persistSession);
+    const persist = !opts || !opts.auth || opts.auth.persistSession !== false;
     const listeners = [];
     const session = () => {
       if (!persist) return null;

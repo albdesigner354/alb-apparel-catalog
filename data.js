@@ -6,6 +6,7 @@ window.ALBData = (() => {
   const C = window.ALB_CONFIG || {};
   const live = !!(C.SUPABASE_URL && C.SUPABASE_ANON_KEY);
   const ALLOWED = { 'image/png': ['png'], 'image/jpeg': ['jpg', 'jpeg'], 'image/webp': ['webp'] };
+  const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
   const SB_SRC = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
   const listeners = new Set();
   const notify = () => listeners.forEach((f) => f());
@@ -17,11 +18,17 @@ window.ALBData = (() => {
   const nowIso = () => new Date().toISOString();
 
   function validateImage(file) {
-    if (!file) return 'Choose an image first.';
+    if (!file) return new Error('Choose an image first.');
+    if (file.size > MAX_IMAGE_BYTES) {
+      const error = new Error('Image exceeds the maximum size of 5 MiB.');
+      error.code = 'IMAGE_TOO_LARGE';
+      error.fileName = file.name;
+      error.fileSize = file.size;
+      return error;
+    }
     const ext = (file.name.split('.').pop() || '').toLowerCase();
     const ok = ALLOWED[file.type] && ALLOWED[file.type].includes(ext);
-    if (!ok) return 'Only PNG, JPG, JPEG or WEBP images are allowed.';
-    if (file.size > (C.MAX_IMAGE_MB || 10) * 1048576) return `Image is larger than ${C.MAX_IMAGE_MB || 10} MB.`;
+    if (!ok) return new Error('Only PNG, JPG, JPEG or WEBP images are allowed.');
     return null;
   }
 
@@ -63,22 +70,46 @@ window.ALBData = (() => {
                   : this.q(sb.from('categories').insert(row).select().single());
     },
     deleteCategory(id) { return this.q(sb.from('categories').delete().eq('id', id)); },
-    upload(file, onProgress) {
-      return new Promise(async (resolve, reject) => {
-        const { data: { session } } = await sb.auth.getSession();
-        if (!session) return reject(new Error('Session expired. Please sign in again.'));
-        const ext = file.name.split('.').pop().toLowerCase();
-        const path = `${new Date().getFullYear()}/${uuid()}.${ext}`;
+    async upload(file, onProgress) {
+      if (file && file.size > MAX_IMAGE_BYTES) {
+        const error = new Error('Image exceeds the maximum size of 5 MiB.');
+        error.code = 'IMAGE_TOO_LARGE';
+        error.fileName = file.name || '';
+        error.fileSize = file.size;
+        throw error;
+      }
+      const { data, error: sessionError } = await sb.auth.getSession();
+      if (sessionError) throw friendly(sessionError);
+      const session = data && data.session;
+      if (!session) throw new Error('Session expired. Please sign in again.');
+      const ext = file.name.split('.').pop().toLowerCase();
+      const path = `${new Date().getFullYear()}/${uuid()}.${ext}`;
+      return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        xhr.open('POST', `${C.SUPABASE_URL}/storage/v1/object/${C.BUCKET}/${path}`);
+        xhr.open('POST', `${C.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/${C.BUCKET}/${path}`);
         xhr.setRequestHeader('Authorization', 'Bearer ' + session.access_token);
         xhr.setRequestHeader('apikey', C.SUPABASE_ANON_KEY);
         xhr.setRequestHeader('x-upsert', 'false');
         xhr.setRequestHeader('Content-Type', file.type);
         xhr.upload.onprogress = (e) => e.lengthComputable && onProgress && onProgress(e.loaded / e.total);
-        xhr.onload = () => (xhr.status < 300
-          ? resolve({ path, url: sb.storage.from(C.BUCKET).getPublicUrl(path).data.publicUrl })
-          : reject(new Error('Image upload failed (' + xhr.status + ').')));
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            return resolve({ path, url: sb.storage.from(C.BUCKET).getPublicUrl(path).data.publicUrl });
+          }
+          const responseBody = xhr.responseText || '';
+          let responseMessage = '';
+          try {
+            const body = JSON.parse(responseBody);
+            responseMessage = body.message || body.error_description || body.error || '';
+          } catch (_) { /* Keep the raw response body for the dashboard. */ }
+          const uploadError = new Error(responseMessage || `Supabase Storage returned HTTP ${xhr.status}.`);
+          uploadError.name = 'StorageUploadError';
+          uploadError.source = 'supabase-storage';
+          uploadError.status = xhr.status;
+          uploadError.responseMessage = responseMessage;
+          uploadError.responseBody = responseBody;
+          reject(uploadError);
+        };
         xhr.onerror = () => reject(new Error('Network error while uploading the image.'));
         xhr.send(file);
       });
@@ -180,7 +211,7 @@ window.ALBData = (() => {
   };
 
   const impl = live ? remote : local;
-  const api = { live, slugify, validateImage, onChange: (f) => listeners.add(f), allowedAccept: '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp' };
+  const api = { live, slugify, validateImage, MAX_IMAGE_BYTES, onChange: (f) => listeners.add(f), allowedAccept: '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp' };
   ['init', 'categories', 'designs', 'saveCategory', 'deleteCategory', 'saveDesign', 'setPublished', 'deleteDesign', 'session', 'isAdmin', 'signIn', 'signOut']
     .forEach((k) => { api[k] = (...a) => impl[k](...a); });
   return api;

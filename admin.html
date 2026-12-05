@@ -127,6 +127,27 @@
   </form>
 </dialog>
 
+<!-- IMAGE SIZE WARNING -->
+<dialog id="dfLargeFileDialog" aria-labelledby="dfLargeFileTitle">
+  <h2 id="dfLargeFileTitle">File Terlalu Besar</h2>
+  <div class="pad">
+    <p id="dfLargeFileName" class="file-warning-name"></p>
+    <p id="dfLargeFileSize" class="warn"></p>
+    <p>Ukuran gambar melebihi batas maksimal 5 MB. Silakan kompres gambar terlebih dahulu.</p>
+  </div>
+  <div class="dlg-actions"><button type="button" class="btn btn-red" id="dfLargeFileOk">OK, Mengerti</button></div>
+</dialog>
+
+<!-- STORAGE UPLOAD ERROR -->
+<dialog id="dfStorageErrorDialog" aria-labelledby="dfStorageErrorTitle">
+  <h2 id="dfStorageErrorTitle">Upload Gambar Gagal</h2>
+  <div class="pad">
+    <p id="dfStorageErrorMessage" class="warn" role="alert"></p>
+    <pre id="dfStorageErrorDetails" class="storage-error-details"></pre>
+  </div>
+  <div class="dlg-actions"><button type="button" class="btn btn-red" id="dfStorageErrorOk">OK, Mengerti</button></div>
+</dialog>
+
 <!-- CATEGORY FORM -->
 <dialog id="catDlg" aria-labelledby="cfTitle">
   <form id="catForm" novalidate>

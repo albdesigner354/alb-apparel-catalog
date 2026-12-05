@@ -42,6 +42,9 @@ const section = (t) => console.log('\n' + t);
   /* ---- fake backend plumbing ---- */
   const storage = new Map();            // path -> {type, body}
   let storageUploads = 0;
+  let storageDeletes = 0;
+  let nextStorageError = null;
+  let lastStorageUpload = null;
   const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
   const adminId = 'aaaaaaaa-0000-4000-8000-000000000001', userId = 'bbbbbbbb-0000-4000-8000-000000000002';
   const seed = { categories: [], designs: [], admins: [adminId], users: [
@@ -62,13 +65,27 @@ const section = (t) => console.log('\n' + t);
     const auth = req.headers()['authorization'] || '';
     if (auth !== 'Bearer fake-token-' + adminId) return r.fulfill({ status: 401, headers: CORS, contentType: 'application/json', body: JSON.stringify({ message: 'new row violates row-level security policy' }) });
     if (m === 'POST') {
-      const type = req.headers()['content-type'];
-      if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) return r.fulfill({ status: 415, headers: CORS, contentType: 'application/json', body: JSON.stringify({ message: 'mime type not supported' }) });
       storageUploads++;
+      const type = req.headers()['content-type'];
+      lastStorageUpload = {
+        pathname: u.pathname,
+        contentType: type,
+        authorization: auth,
+        apikey: req.headers()['apikey'],
+        upsert: req.headers()['x-upsert'],
+        bodySize: req.postDataBuffer().length,
+      };
+      if (nextStorageError) {
+        const failure = nextStorageError;
+        nextStorageError = null;
+        return r.fulfill({ status: failure.status, headers: CORS, contentType: 'application/json', body: failure.body });
+      }
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) return r.fulfill({ status: 415, headers: CORS, contentType: 'application/json', body: JSON.stringify({ message: 'mime type not supported' }) });
       storage.set(objPath, { type, body: Buffer.from(req.postDataBuffer()) });
       return r.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ Key: 'designs/' + objPath }) });
     }
     if (m === 'DELETE') {
+      storageDeletes++;
       JSON.parse(req.postData()).prefixes.forEach((p) => storage.delete(p));
       return r.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: '[]' });
     }
@@ -131,6 +148,15 @@ const section = (t) => console.log('\n' + t);
   await page.click('#loginBtn');
   await page.waitForSelector('#sApp:not([hidden])');
   ok(true, 'admin signs in');
+  const uploadsBeforeCoreLimit = storageUploads;
+  const coreLimitError = await page.evaluate(async () => {
+    try {
+      await window.ALB.uploadImage(new Blob([new Uint8Array(5 * 1024 * 1024 + 1)], { type: 'image/png' }), 'oversized.png');
+      return null;
+    } catch (error) { return error.code; }
+  });
+  ok(coreLimitError === 'IMAGE_TOO_LARGE' && storageUploads === uploadsBeforeCoreLimit,
+    'shared upload function rejects >5 MiB before a Storage request');
   await page.reload();
   await page.waitForSelector('#sApp:not([hidden])');
   ok(true, 'session persists across reload');
@@ -220,6 +246,29 @@ const section = (t) => console.log('\n' + t);
   ok(Math.abs(frame - 0.8) < 0.02, 'preview frame is 4:5');
   await page.screenshot({ path: `${OUT}/04-admin-upload-dialog.png` });
 
+  await page.fill('#dName', 'Rejected Upload');
+  await page.fill('#dCode', 'ALB-REJECTED');
+  await page.selectOption('#dCat', { label: 'Football' });
+  await page.setInputFiles('#dFile', fx('portrait-4x5.png'));
+  await page.waitForFunction(() => !document.querySelector('#dPrev').hidden);
+  const errorBody = JSON.stringify({ statusCode: '400', error: 'InvalidMimeType', message: 'mime type not supported' });
+  nextStorageError = { status: 400, body: errorBody };
+  const uploadsBefore400 = storageUploads, deletesBefore400 = storageDeletes;
+  await page.click('#dSave');
+  await page.waitForSelector('#uploadErrorDialog[open]');
+  ok((await page.textContent('#uploadErrorMessage')).includes('HTTP 400') &&
+    (await page.textContent('#uploadErrorMessage')).includes('mime type not supported') &&
+    (await page.textContent('#uploadErrorDetails')) === errorBody, 'Storage 400 modal shows a readable message and the full response body');
+  ok(storageUploads === uploadsBefore400 + 1 && storageDeletes === deletesBefore400 &&
+    (await dbGet()).designs.length === 0, 'failed create upload sends one POST, no cleanup DELETE, and inserts no design');
+  ok(lastStorageUpload.pathname === '/storage/v1/object/designs/' + lastStorageUpload.pathname.split('/').pop() &&
+    /^[0-9a-f-]+\.png$/.test(lastStorageUpload.pathname.split('/').pop()) &&
+    lastStorageUpload.contentType === 'image/png' &&
+    lastStorageUpload.authorization === 'Bearer fake-token-' + adminId &&
+    lastStorageUpload.apikey === 'test-anon-key' && lastStorageUpload.upsert === 'false',
+    'upload request uses the configured bucket, UUID path, MIME type and auth/upsert headers');
+  await page.click('#uploadErrorOk');
+
   const upload = async ({ name, code, cat, file, pub = true }) => {
     await page.click('.ph [data-act=new-design], #dGrid [data-act=new-design]');
     await page.fill('#dName', name); await page.fill('#dCode', code);
@@ -254,6 +303,57 @@ const section = (t) => console.log('\n' + t);
   await page.click('#dDialog [data-close]');
   ok(storage.size === 4, 'no orphan image left behind by cancelled/blocked upload');
   await page.screenshot({ path: `${OUT}/05-admin-designs.png`, fullPage: true });
+
+  /* ---- legacy admin upload path ---- */
+  section('5b. Legacy admin upload safeguards');
+  const legacy = await ctx.newPage();
+  await legacy.goto(BASE + '/admin.html');
+  await legacy.waitForSelector('#app:not([hidden])');
+  await legacy.click('.nav-btn[data-view=designs]');
+  await legacy.click('#dUpload');
+  const legacyUploadsBeforeSize = storageUploads;
+  await legacy.setInputFiles('#dfFile', { name: 'legacy-big.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
+  await legacy.waitForSelector('#dfLargeFileDialog[open]');
+  ok((await legacy.textContent('#dfLargeFileTitle')) === 'File Terlalu Besar' &&
+    (await legacy.textContent('#dfLargeFileName')) === 'legacy-big.png' &&
+    (await legacy.textContent('#dfLargeFileSize')).includes('5.01 MB'),
+    'legacy dashboard also rejects >5 MiB with filename and size modal');
+  ok(storageUploads === legacyUploadsBeforeSize, 'legacy add form sends no Storage request for oversized files');
+  await legacy.click('#dfLargeFileOk');
+
+  await legacy.fill('#dfName', 'Legacy Rejected Upload');
+  await legacy.fill('#dfCode', 'ALB-LEGACY-REJECTED');
+  await legacy.selectOption('#dfCat', { label: 'Football' });
+  await legacy.setInputFiles('#dfFile', fx('portrait-4x5.png'));
+  await legacy.waitForFunction(() => !document.querySelector('#dfPreview').hidden);
+  const legacyErrorBody = JSON.stringify({ statusCode: '400', error: 'InvalidMimeType', message: 'mime type not supported' });
+  nextStorageError = { status: 400, body: legacyErrorBody };
+  const legacyUploadsBefore400 = storageUploads, legacyDeletesBefore400 = storageDeletes;
+  await legacy.click('#dfSave');
+  await legacy.waitForSelector('#dfStorageErrorDialog[open]');
+  ok((await legacy.textContent('#dfStorageErrorDetails')) === legacyErrorBody &&
+    (await legacy.textContent('#dfStorageErrorMessage')).includes('mime type not supported'),
+    'legacy create form displays Supabase Storage 400 details');
+  ok(storageUploads === legacyUploadsBefore400 + 1 && storageDeletes === legacyDeletesBefore400,
+    'legacy failed upload issues one POST and no spurious cleanup DELETE');
+  ok(/^\/storage\/v1\/object\/designs\/\d{4}\/[0-9a-f-]+\.png$/.test(lastStorageUpload.pathname) &&
+    lastStorageUpload.contentType === 'image/png' && lastStorageUpload.upsert === 'false',
+    'legacy upload uses the configured designs bucket, year/UUID path and image MIME');
+  await legacy.click('#dfStorageErrorOk');
+  await legacy.click('#dfCancel');
+
+  const legacyImagePath = (await dbGet()).designs.find((d) => d.code === 'ALB-1').image_path;
+  await legacy.click('.dcard:has-text("Zeta Home") [data-act=edit]');
+  const legacyUploadsBeforeEditSize = storageUploads;
+  await legacy.setInputFiles('#dfFile', { name: 'legacy-edit-big.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
+  await legacy.waitForSelector('#dfLargeFileDialog[open]');
+  await legacy.click('#dfLargeFileOk');
+  await legacy.click('#dfSave');
+  await legacy.waitForFunction(() => !document.querySelector('#designDlg').open);
+  ok(storageUploads === legacyUploadsBeforeEditSize &&
+    (await dbGet()).designs.find((d) => d.code === 'ALB-1').image_path === legacyImagePath,
+    'legacy edit form rejects >5 MiB without uploading or replacing the current image');
+  await legacy.close();
 
   // second-year / third-year data: simulate uploads in other years
   await dbSet(() => {
@@ -360,6 +460,19 @@ const section = (t) => console.log('\n' + t);
   await page.selectOption('#dCat', { label: 'Class Jersey' });
   await page.setInputFiles('#dFile', fx('blue.jpg'));
   await page.waitForFunction(() => /blue\.jpg/.test(document.querySelector('#dFileInfo').textContent));
+  const editErrorBody = JSON.stringify({ statusCode: '400', error: 'PayloadTooLarge', message: 'The object exceeded the maximum allowed size' });
+  nextStorageError = { status: 400, body: editErrorBody };
+  const uploadsBeforeEdit400 = storageUploads, deletesBeforeEdit400 = storageDeletes;
+  await page.click('#dSave');
+  await page.waitForSelector('#uploadErrorDialog[open]');
+  ok((await page.textContent('#uploadErrorDetails')) === editErrorBody &&
+    (await page.textContent('#uploadErrorMessage')).includes('The object exceeded the maximum allowed size'),
+    'edit upload exposes the actual Storage response details');
+  ok(storageUploads === uploadsBeforeEdit400 + 1 && storageDeletes === deletesBeforeEdit400 &&
+    (await dbGet()).designs.find((d) => d.code === 'ALB-1').image_path === oldPath,
+    'failed edit upload keeps the existing database row and image');
+  await page.click('#uploadErrorOk');
+  await page.waitForFunction(() => !document.querySelector('#dSave').disabled);
   await page.click('#dSave');
   await page.waitForFunction(() => !document.querySelector('#dDialog').open);
   const e1 = (await dbGet()).designs.find((d) => d.code === 'ALB-1');

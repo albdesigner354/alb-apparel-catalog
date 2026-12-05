@@ -120,11 +120,31 @@ function renderCategories() {
 
 /* ---------- design form ---------- */
 let editing = null, pickedFile = null, previewUrl = null;
+const IMAGE_NOTE_DEFAULT = 'Shown at 4:5 (1080 × 1350 recommended). Other ratios are never cropped.';
 
 function setPreview(src) {
   const img = $('#dfPreview');
   img.hidden = !src; $('#dfPlaceholder').hidden = !!src;
   if (src) img.src = src; else img.removeAttribute('src');
+}
+
+function showLargeFileWarning(fileName, fileSize) {
+  pickedFile = null;
+  if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+  setPreview(editing ? editing.image_url : '');
+  $('#dfNote').textContent = IMAGE_NOTE_DEFAULT;
+  $('#dfLargeFileName').textContent = fileName || 'Selected image';
+  $('#dfLargeFileSize').textContent = `${(Math.ceil(fileSize / (1024 * 1024) * 100) / 100).toFixed(2)} MB`;
+  $('#dfLargeFileDialog').showModal();
+}
+
+function showStorageUploadError(error) {
+  const status = error.status ? `HTTP ${error.status}` : 'HTTP error';
+  $('#dfStorageErrorMessage').textContent = error.responseMessage
+    ? `Supabase Storage menolak upload (${status}): ${error.responseMessage}`
+    : `Upload ke Supabase Storage gagal (${status}). Lihat response body untuk detail.`;
+  $('#dfStorageErrorDetails').textContent = error.responseBody || '(Supabase Storage tidak mengirimkan response body.)';
+  $('#dfStorageErrorDialog').showModal();
 }
 
 function openDesignForm(d = null) {
@@ -135,7 +155,7 @@ function openDesignForm(d = null) {
   $('#dfCode').value = d ? d.code : '';
   $('#dfPublished').checked = d ? d.published : true;
   $('#dfFile').value = '';
-  $('#dfNote').textContent = 'Shown at 4:5 (1080 × 1350 recommended). Other ratios are never cropped.';
+  $('#dfNote').textContent = IMAGE_NOTE_DEFAULT;
   setPreview(d ? d.image_url : '');
   const opts = cats.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}${c.active ? '' : ' (inactive)'}</option>`).join('');
   $('#dfCat').innerHTML = `<option value="">Select category…</option>` + opts;
@@ -148,7 +168,11 @@ function openDesignForm(d = null) {
 
 function pickFile(file) {
   const err = ALBData.validateImage(file);
-  if (err) { $('#dfError').textContent = err; return; }
+  if (err) {
+    if (err.code === 'IMAGE_TOO_LARGE') showLargeFileWarning(err.fileName, err.fileSize);
+    else $('#dfError').textContent = err.message;
+    return;
+  }
   $('#dfError').textContent = '';
   pickedFile = file;
   if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -157,18 +181,25 @@ function pickFile(file) {
   const probe = new Image();
   probe.onload = () => {
     const ratio = probe.naturalWidth / probe.naturalHeight;
+    const size = `${(file.size / 1048576).toFixed(2)} MB · `;
     $('#dfNote').textContent = Math.abs(ratio - 0.8) < 0.02
-      ? `${probe.naturalWidth} × ${probe.naturalHeight} — 4:5 ✓`
-      : `${probe.naturalWidth} × ${probe.naturalHeight} is not 4:5. It will be shown in full, without cropping, with side margins.`;
+      ? `${size}${probe.naturalWidth} × ${probe.naturalHeight} — 4:5 ✓`
+      : `${size}${probe.naturalWidth} × ${probe.naturalHeight} is not 4:5. It will be shown in full, without cropping, with side margins.`;
   };
   probe.src = previewUrl;
 }
 
-$('#dfFile').addEventListener('change', (e) => e.target.files[0] && pickFile(e.target.files[0]));
+$('#dfFile').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (file) pickFile(file);
+  e.target.value = '';
+});
 ['dragover', 'dragenter'].forEach((ev) => $('#dfDrop').addEventListener(ev, (e) => { e.preventDefault(); $('#dfDrop').classList.add('over'); }));
 ['dragleave', 'drop'].forEach((ev) => $('#dfDrop').addEventListener(ev, () => $('#dfDrop').classList.remove('over')));
 $('#dfDrop').addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) pickFile(e.dataTransfer.files[0]); });
 $('#dfCancel').addEventListener('click', () => $('#designDlg').close());
+$('#dfLargeFileOk').addEventListener('click', () => $('#dfLargeFileDialog').close());
+$('#dfStorageErrorOk').addEventListener('click', () => $('#dfStorageErrorDialog').close());
 
 $('#designForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -188,7 +219,12 @@ $('#designForm').addEventListener('submit', async (e) => {
     $('#designDlg').close();
     toast(editing ? 'Design updated.' : 'Design uploaded.');
     await reload();
-  } catch (err) { fail(err.message); btn.disabled = false; btn.textContent = 'Save design'; }
+  } catch (err) {
+    if (err.code === 'IMAGE_TOO_LARGE') showLargeFileWarning(err.fileName || (pickedFile && pickedFile.name), err.fileSize);
+    else if (err.source === 'supabase-storage') showStorageUploadError(err);
+    else fail(err.message);
+    btn.disabled = false; btn.textContent = 'Save design';
+  }
 });
 
 /* ---------- category form ---------- */

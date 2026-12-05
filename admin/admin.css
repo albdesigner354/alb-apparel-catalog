@@ -50,6 +50,7 @@ code{font:600 .9em var(--body);background:var(--soft);padding:1px 6px;border-rad
 .err:empty{display:none}
 .warn{background:#fff1ee;border:var(--bw) solid var(--red);border-radius:var(--r);padding:10px 12px;font-weight:600;font-size:14px}
 .file-warning-name{font-weight:700;overflow-wrap:anywhere}
+.storage-error-details{max-height:34vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 12px;background:var(--soft);border:2px solid var(--black);border-radius:var(--r);font:500 12px/1.45 ui-monospace,Consolas,monospace}
 
 .switch,.radio{display:flex;gap:12px;align-items:flex-start;cursor:pointer;padding:12px;border:var(--bw) solid var(--black);border-radius:var(--r);background:var(--white)}
 .switch input,.radio input{position:absolute;opacity:0;pointer-events:none}

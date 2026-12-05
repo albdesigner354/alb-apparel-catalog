@@ -6,6 +6,7 @@
     !/YOUR-/i.test(C.SUPABASE_URL + C.SUPABASE_ANON_KEY);
   const sdk = window.supabase;
   const clients = {};
+  const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
   /* persist=false → anonymous visitor client (never carries an admin session, even if an admin
      is logged in on the same browser). persist=true → admin client with a stored session. */
@@ -37,6 +38,13 @@
 
   /* Upload with real progress (supabase-js storage has no progress event), authorised as the admin. */
   async function uploadImage(file, path, onProgress) {
+    if (file && file.size > MAX_IMAGE_BYTES) {
+      const error = new Error('Image exceeds the maximum size of 5 MiB.');
+      error.code = 'IMAGE_TOO_LARGE';
+      error.fileName = file.name || '';
+      error.fileSize = file.size;
+      throw error;
+    }
     const cl = client(true);
     const { data } = await cl.auth.getSession();
     const token = data && data.session && data.session.access_token;
@@ -52,14 +60,24 @@
       xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) return resolve(path);
-        let msg = 'Image upload failed.';
-        try { msg = JSON.parse(xhr.responseText).message || msg; } catch (_) { /* keep default */ }
-        reject(new Error(msg));
+        const responseBody = xhr.responseText || '';
+        let responseMessage = '';
+        try {
+          const body = JSON.parse(responseBody);
+          responseMessage = body.message || body.error_description || body.error || '';
+        } catch (_) { /* Keep the raw response body for the dashboard. */ }
+        const error = new Error(responseMessage || `Supabase Storage returned HTTP ${xhr.status}.`);
+        error.name = 'StorageUploadError';
+        error.source = 'supabase-storage';
+        error.status = xhr.status;
+        error.responseMessage = responseMessage;
+        error.responseBody = responseBody;
+        reject(error);
       };
       xhr.onerror = () => reject(new Error('Network error while uploading the image.'));
       xhr.send(file);
     });
   }
 
-  window.ALB = { config: C, configured, sdkLoaded: !!sdk, client, esc, yearOf, fmtDate, slugify, publicUrl, uploadImage };
+  window.ALB = { config: C, configured, sdkLoaded: !!sdk, client, esc, yearOf, fmtDate, slugify, publicUrl, uploadImage, MAX_IMAGE_BYTES };
 })();

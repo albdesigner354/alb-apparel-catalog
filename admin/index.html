@@ -135,6 +135,16 @@
   <footer class="df"><button type="button" class="btn btn-red" id="largeFileOk">OK, Mengerti</button></footer>
 </dialog>
 
+<!-- STORAGE UPLOAD ERROR -->
+<dialog id="uploadErrorDialog" class="small" aria-labelledby="uploadErrorTitle">
+  <div class="dh"><h2 id="uploadErrorTitle">Upload Gambar Gagal</h2></div>
+  <div class="pad">
+    <p id="uploadErrorMessage" class="warn" role="alert"></p>
+    <pre id="uploadErrorDetails" class="storage-error-details"></pre>
+  </div>
+  <footer class="df"><button type="button" class="btn btn-red" id="uploadErrorOk">OK, Mengerti</button></footer>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>

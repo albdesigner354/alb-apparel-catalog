@@ -257,7 +257,7 @@ function paintDesigns() {
 /* ---- design form ---- */
 const D = { editing: null, file: null, blob: null, mime: '', previewUrl: null, busy: false };
 const MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
-const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_BYTES = A.MAX_IMAGE_BYTES;
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 const INFO_DEFAULT = 'PNG, JPG, JPEG or WEBP · max 5 MB · catalog ratio 4:5 (never cropped)';
 
@@ -292,18 +292,28 @@ function setPreview(src) {
   else { img.removeAttribute('src'); img.hidden = true; $('#dzEmpty').hidden = false; }
 }
 
+function showLargeFileWarning(fileName, fileSize) {
+  D.file = D.blob = null; D.mime = '';
+  if (D.previewUrl) { URL.revokeObjectURL(D.previewUrl); D.previewUrl = null; }
+  setPreview(D.editing ? D.editing.image_url : null);
+  setInfo(INFO_DEFAULT);
+  $('#largeFileName').textContent = fileName || 'Selected image';
+  $('#largeFileSize').textContent = `${(Math.ceil(fileSize / (1024 * 1024) * 100) / 100).toFixed(2)} MB`;
+  $('#largeFileDialog').showModal();
+}
+
+function showStorageUploadError(error) {
+  const status = error.status ? `HTTP ${error.status}` : 'HTTP error';
+  $('#uploadErrorMessage').textContent = error.responseMessage
+    ? `Supabase Storage menolak upload (${status}): ${error.responseMessage}`
+    : `Upload ke Supabase Storage gagal (${status}). Lihat response body untuk detail.`;
+  $('#uploadErrorDetails').textContent = error.responseBody || '(Supabase Storage tidak mengirimkan response body.)';
+  $('#uploadErrorDialog').showModal();
+}
+
 async function pickFile(f) {
   if (!f) return;
-  if (f.size > MAX_BYTES) {
-    D.file = D.blob = null; D.mime = '';
-    if (D.previewUrl) { URL.revokeObjectURL(D.previewUrl); D.previewUrl = null; }
-    setPreview(D.editing ? D.editing.image_url : null);
-    setInfo(INFO_DEFAULT);
-    $('#largeFileName').textContent = f.name;
-    $('#largeFileSize').textContent = `${(Math.ceil(f.size / (1024 * 1024) * 100) / 100).toFixed(2)} MB`;
-    $('#largeFileDialog').showModal();
-    return;
-  }
+  if (f.size > MAX_BYTES) return showLargeFileWarning(f.name, f.size);
   if (!/\.(png|jpe?g|webp)$/i.test(f.name)) return setInfo('Unsupported file. Use PNG, JPG, JPEG or WEBP.', true);
   if (f.size === 0) return setInfo('That file is empty.', true);
   const mime = await sniffMime(f);
@@ -396,12 +406,13 @@ async function saveDesign(ev) {
   try {
     const payload = { name, code, category_id, published };
     if (D.file) {
-      newPath = `${uuid()}.${MIME_EXT[D.mime]}`;
+      const path = `${uuid()}.${MIME_EXT[D.mime]}`;
       $('#dProg').hidden = false; $('#dBar').style.width = '0'; $('#dPct').textContent = '0%';
-      await A.uploadImage(D.blob, newPath, (p) => {
+      await A.uploadImage(D.blob, path, (p) => {
         $('#dBar').style.width = `${Math.round(p * 100)}%`;
         $('#dPct').textContent = p >= 1 ? 'Saving…' : `${Math.round(p * 100)}%`;
       });
+      newPath = path;
       payload.image_path = newPath;
       payload.image_url = A.publicUrl(newPath);
     }
@@ -418,7 +429,9 @@ async function saveDesign(ev) {
     toast(wasEdit ? 'Design updated.' : 'Design uploaded.');
   } catch (e) {
     if (newPath) { try { await removeFile(newPath); } catch (_) { /* orphan cleanup is best effort */ } }
-    err.textContent = explain(e);
+    if (e.code === 'IMAGE_TOO_LARGE') showLargeFileWarning(e.fileName || (D.file && D.file.name), e.fileSize);
+    else if (e.source === 'supabase-storage') showStorageUploadError(e);
+    else err.textContent = explain(e);
   } finally {
     setBusy(false);
     $('#dProg').hidden = true;
@@ -429,6 +442,7 @@ $('#dForm').addEventListener('submit', saveDesign);
 $('#dCode').addEventListener('input', checkCode);
 $('#dFile').addEventListener('change', (e) => { pickFile(e.target.files[0]); e.target.value = ''; });
 $('#largeFileOk').addEventListener('click', () => $('#largeFileDialog').close());
+$('#uploadErrorOk').addEventListener('click', () => $('#uploadErrorDialog').close());
 const dz = $('#dz');
 dz.addEventListener('click', () => !D.busy && $('#dFile').click());
 dz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#dFile').click(); } });
