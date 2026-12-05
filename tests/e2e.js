@@ -109,6 +109,11 @@ const section = (t) => console.log('\n' + t);
   const names = () => page.$$eval('#grid .card h3', (e) => e.map((x) => x.textContent));
   const opts = (sel) => page.$$eval(sel + ' option', (e) => e.map((x) => x.textContent));
   const fx = (n) => path.join(FIX, n);
+  const fixture = fs.readFileSync(fx('portrait-4x5.png'));
+  const paddedPng = (size) => Buffer.concat([fixture, Buffer.alloc(size - fixture.length)]);
+  const SIX_MIB = 6 * 1024 * 1024;
+  const TEN_MIB = 10 * 1024 * 1024;
+  const TARGET_BYTES = Math.floor(4.8 * 1024 * 1024);
 
   /* =============================================================== 1. PUBLIC EMPTY STATE */
   section('1. Public catalog — empty state (no static data)');
@@ -222,20 +227,115 @@ const section = (t) => console.log('\n' + t);
   await page.setInputFiles('#dFile', { name: 'anim.gif', mimeType: 'image/gif', buffer: Buffer.from('GIF89a') });
   await page.waitForFunction(() => /Unsupported/.test(document.querySelector('#dFileInfo').textContent));
   ok(true, 'GIF rejected');
-  await page.setInputFiles('#dFile', { name: 'big.png', mimeType: 'image/png', buffer: Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(5 * 1024 * 1024 + 10)]) });
+  await page.setInputFiles('#dFile', { name: 'big.png', mimeType: 'image/png', buffer: paddedPng(TEN_MIB) });
   await page.waitForSelector('#largeFileDialog[open]');
   ok((await page.textContent('#largeFileTitle')) === 'File Terlalu Besar' &&
     (await page.textContent('#largeFileName')) === 'big.png' &&
-    (await page.textContent('#largeFileSize')).includes('5.01 MB') &&
-    (await page.textContent('#largeFileDialog')).includes('Ukuran gambar melebihi batas maksimal 5 MB. Silakan kompres gambar terlebih dahulu.') &&
-    (await page.textContent('#largeFileOk')) === 'OK, Mengerti', 'file > 5 MB opens the warning modal with filename and size');
+    (await page.textContent('#largeFileSize')).includes('10.00 MiB') &&
+    (await page.textContent('#largeFileDialog')).includes('10 MiB atau lebih') &&
+    (await page.textContent('#largeFileOk')) === 'OK, Mengerti', 'file >= 10 MiB opens the warning modal with filename and size');
   ok(storageUploads === 0, 'oversized file is rejected before any Storage upload');
   await page.click('#largeFileOk');
-  const fixture = fs.readFileSync(fx('portrait-4x5.png'));
-  const exactlyFiveMiB = Buffer.concat([fixture, Buffer.alloc(5 * 1024 * 1024 - fixture.length)]);
+  const exactlyFiveMiB = paddedPng(5 * 1024 * 1024);
   await page.setInputFiles('#dFile', { name: 'exact-limit.png', mimeType: 'image/png', buffer: exactlyFiveMiB });
   await page.waitForFunction(() => !document.querySelector('#dPrev').hidden);
-  ok(true, 'image exactly 5 MiB is accepted');
+  await page.fill('#dName', 'Exact Limit Probe');
+  await page.fill('#dCode', 'ALB-EXACT-LIMIT');
+  await page.selectOption('#dCat', { label: 'Football' });
+  const beforeExactLimitUpload = storageUploads;
+  await page.click('#dSave');
+  await page.waitForFunction(() => !document.querySelector('#dDialog').open);
+  ok(storageUploads === beforeExactLimitUpload + 1 &&
+    lastStorageUpload.bodySize === 5 * 1024 * 1024 &&
+    lastStorageUpload.contentType === 'image/png' &&
+    lastStorageUpload.pathname.endsWith('.png'),
+    'image exactly 5 MiB uploads directly with its original bytes and MIME');
+  await page.click('.dcard:has-text("Exact Limit Probe") [data-act=del-design]');
+  await page.click('#confYes');
+  await page.waitForFunction(() => !document.body.innerText.includes('Exact Limit Probe'));
+  await page.click('.ph [data-act=new-design], #dGrid [data-act=new-design]');
+
+  const modernUploadsBeforeCompressionFailure = storageUploads;
+  await page.evaluate(() => {
+    window.__nativeToBlob = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (callback) { callback(null); };
+  });
+  await page.setInputFiles('#dFile', { name: 'compression-fails.png', mimeType: 'image/png', buffer: paddedPng(SIX_MIB) });
+  await page.waitForSelector('#compressErrorDialog[open]');
+  ok((await page.textContent('#compressErrorMessage')).includes('compression failed') &&
+    (await page.textContent('#compressErrorDetails')).includes('6.00 MiB') &&
+    storageUploads === modernUploadsBeforeCompressionFailure,
+    'modern compression failure is informative and sends no Storage request');
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.__nativeToBlob; delete window.__nativeToBlob; });
+  await page.click('#compressErrorOk');
+
+  await page.evaluate(() => {
+    window.__nativeToBlob = HTMLCanvasElement.prototype.toBlob;
+    const oversizedBlob = new Blob([new Uint8Array(Math.floor(4.8 * 1024 * 1024) + 1)], { type: 'image/webp' });
+    HTMLCanvasElement.prototype.toBlob = function (callback) { callback(oversizedBlob); };
+  });
+  await page.setInputFiles('#dFile', { name: 'still-too-large.png', mimeType: 'image/png', buffer: paddedPng(SIX_MIB) });
+  await page.waitForSelector('#compressErrorDialog[open]');
+  ok((await page.textContent('#compressErrorDetails')).includes('IMAGE_COMPRESSION_TOO_LARGE') &&
+    storageUploads === modernUploadsBeforeCompressionFailure,
+    'modern compression result over target shows an error and sends no Storage request');
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.__nativeToBlob; delete window.__nativeToBlob; });
+  await page.click('#compressErrorOk');
+
+  await page.setInputFiles('#dFile', { name: 'compressed-create.png', mimeType: 'image/png', buffer: paddedPng(SIX_MIB) });
+  await page.waitForFunction(() => document.querySelector('#compressStatus').textContent.includes('Kompresi selesai'));
+  const modernCompressedBytes = Number(await page.getAttribute('#compressResultSize', 'data-bytes'));
+  ok(await page.textContent('#compressName') === 'compressed-create.png' &&
+    Number(await page.getAttribute('#compressOriginalSize', 'data-bytes')) === SIX_MIB &&
+    modernCompressedBytes > 0 && modernCompressedBytes <= TARGET_BYTES,
+    'modern compression modal reports source and result sizes within the 4.8 MiB target');
+  await page.click('#compressOk');
+  await page.fill('#dName', 'Compression Probe');
+  await page.fill('#dCode', 'ALB-COMPRESS');
+  await page.selectOption('#dCat', { label: 'Football' });
+  const beforeCompressedCreate = storageUploads;
+  await page.click('#dSave');
+  await page.waitForFunction(() => !document.querySelector('#dDialog').open);
+  ok(storageUploads === beforeCompressedCreate + 1 &&
+    lastStorageUpload.bodySize === modernCompressedBytes &&
+    lastStorageUpload.contentType === 'image/webp' &&
+    lastStorageUpload.pathname.endsWith('.webp'),
+    'modern create sends the compressed File bytes with matching WebP MIME and extension');
+  await page.click('.dcard:has-text("Compression Probe") [data-act=del-design]');
+  await page.click('#confYes');
+  await page.waitForFunction(() => !document.body.innerText.includes('Compression Probe'));
+  await page.click('.ph [data-act=new-design], #dGrid [data-act=new-design]');
+
+  const transparentPng = Buffer.from(await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 4;
+    const context = canvas.getContext('2d');
+    context.clearRect(0, 0, 4, 4);
+    context.fillStyle = '#e22';
+    context.fillRect(0, 0, 2, 4);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  }));
+  await page.setInputFiles('#dFile', {
+    name: 'transparent.png', mimeType: 'image/png',
+    buffer: Buffer.concat([transparentPng, Buffer.alloc(SIX_MIB - transparentPng.length)]),
+  });
+  await page.waitForFunction(() => document.querySelector('#compressStatus').textContent.includes('Kompresi selesai'));
+  await page.waitForFunction(() => document.querySelector('#dPrev').naturalWidth > 0);
+  const transparency = await page.$eval('#dPrev', async (image) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const blob = await fetch(image.src).then((response) => response.blob());
+    return { width: canvas.width, height: canvas.height, opaque: pixels[3], transparent: pixels[(3 * canvas.width + 3) * 4 + 3], type: blob.type };
+  });
+  ok(transparency.width === 4 && transparency.height === 4 &&
+    transparency.opaque > 200 && transparency.transparent === 0 && transparency.type === 'image/webp',
+    'compression preserves image dimensions and transparent pixels when converting PNG to WebP');
+  await page.click('#compressOk');
+
   // valid landscape → contain, no crop
   await page.setInputFiles('#dFile', fx('landscape.png'));
   await page.waitForFunction(() => !document.querySelector('#dPrev').hidden);
@@ -318,20 +418,38 @@ const section = (t) => console.log('\n' + t);
   await legacy.click('.nav-btn[data-view=designs]');
   await legacy.click('#dUpload');
   const legacyUploadsBeforeSize = storageUploads;
-  await legacy.setInputFiles('#dfFile', { name: 'legacy-big.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
+  await legacy.setInputFiles('#dfFile', { name: 'legacy-big.png', mimeType: 'image/png', buffer: paddedPng(TEN_MIB) });
   await legacy.waitForSelector('#dfLargeFileDialog[open]');
   ok((await legacy.textContent('#dfLargeFileTitle')) === 'File Terlalu Besar' &&
     (await legacy.textContent('#dfLargeFileName')) === 'legacy-big.png' &&
-    (await legacy.textContent('#dfLargeFileSize')).includes('5.01 MB'),
-    'legacy dashboard also rejects >5 MiB with filename and size modal');
+    (await legacy.textContent('#dfLargeFileSize')).includes('10.00 MiB'),
+    'legacy dashboard also rejects >=10 MiB with filename and size modal');
   ok(storageUploads === legacyUploadsBeforeSize, 'legacy add form sends no Storage request for oversized files');
   await legacy.click('#dfLargeFileOk');
 
   await legacy.fill('#dfName', 'Legacy Rejected Upload');
   await legacy.fill('#dfCode', 'ALB-LEGACY-REJECTED');
   await legacy.selectOption('#dfCat', { label: 'Football' });
-  await legacy.setInputFiles('#dfFile', fx('portrait-4x5.png'));
-  await legacy.waitForFunction(() => !document.querySelector('#dfPreview').hidden);
+  const legacyUploadsBeforeCompressionFailure = storageUploads;
+  await legacy.evaluate(() => {
+    window.__nativeToBlob = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (callback) { callback(null); };
+  });
+  await legacy.setInputFiles('#dfFile', { name: 'legacy-compression-fails.png', mimeType: 'image/png', buffer: paddedPng(SIX_MIB) });
+  await legacy.waitForSelector('#dfCompressErrorDialog[open]');
+  ok((await legacy.textContent('#dfCompressErrorDetails')).includes('6.00 MiB') &&
+    storageUploads === legacyUploadsBeforeCompressionFailure,
+    'legacy compression failure is informative and sends no Storage request');
+  await legacy.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.__nativeToBlob; delete window.__nativeToBlob; });
+  await legacy.click('#dfCompressErrorOk');
+
+  await legacy.setInputFiles('#dfFile', { name: 'legacy-compressed-create.png', mimeType: 'image/png', buffer: paddedPng(SIX_MIB) });
+  await legacy.waitForFunction(() => document.querySelector('#dfCompressStatus').textContent.includes('Kompresi selesai'));
+  const legacyCompressedBytes = Number(await legacy.getAttribute('#dfCompressResultSize', 'data-bytes'));
+  ok(Number(await legacy.getAttribute('#dfCompressOriginalSize', 'data-bytes')) === SIX_MIB &&
+    legacyCompressedBytes > 0 && legacyCompressedBytes <= TARGET_BYTES,
+    'legacy compression modal reports source and result sizes within the 4.8 MiB target');
+  await legacy.click('#dfCompressOk');
   const legacyErrorBody = JSON.stringify({ statusCode: '400', error: 'InvalidMimeType', message: 'mime type not supported' });
   nextStorageError = { status: 400, body: legacyErrorBody };
   const legacyUploadsBefore400 = storageUploads, legacyDeletesBefore400 = storageDeletes;
@@ -347,23 +465,29 @@ const section = (t) => console.log('\n' + t);
     'legacy create form displays each Storage error field, actual file bytes and the full response body');
   ok(storageUploads === legacyUploadsBefore400 + 1 && storageDeletes === legacyDeletesBefore400,
     'legacy failed upload issues one POST and no spurious cleanup DELETE');
-  ok(/^\/storage\/v1\/object\/designs\/\d{4}\/[0-9a-f-]+\.png$/.test(lastStorageUpload.pathname) &&
-    lastStorageUpload.contentType === 'image/png' && lastStorageUpload.upsert === 'false',
-    'legacy upload uses the configured designs bucket, year/UUID path and image MIME');
+  ok(/^\/storage\/v1\/object\/designs\/\d{4}\/[0-9a-f-]+\.webp$/.test(lastStorageUpload.pathname) &&
+    lastStorageUpload.contentType === 'image/webp' &&
+    lastStorageUpload.bodySize === legacyCompressedBytes && lastStorageUpload.upsert === 'false',
+    'legacy add upload sends compressed bytes with matching WebP MIME and extension');
   await legacy.click('#dfStorageErrorOk');
   await legacy.click('#dfCancel');
 
   const legacyImagePath = (await dbGet()).designs.find((d) => d.code === 'ALB-1').image_path;
   await legacy.click('.dcard:has-text("Zeta Home") [data-act=edit]');
-  const legacyUploadsBeforeEditSize = storageUploads;
-  await legacy.setInputFiles('#dfFile', { name: 'legacy-edit-big.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
-  await legacy.waitForSelector('#dfLargeFileDialog[open]');
-  await legacy.click('#dfLargeFileOk');
+  await legacy.setInputFiles('#dfFile', { name: 'legacy-edit-big.png', mimeType: 'image/png', buffer: paddedPng(SIX_MIB) });
+  await legacy.waitForFunction(() => document.querySelector('#dfCompressStatus').textContent.includes('Kompresi selesai'));
+  const legacyEditCompressedBytes = Number(await legacy.getAttribute('#dfCompressResultSize', 'data-bytes'));
+  await legacy.click('#dfCompressOk');
+  const legacyUploadsBeforeEdit = storageUploads;
   await legacy.click('#dfSave');
   await legacy.waitForFunction(() => !document.querySelector('#designDlg').open);
-  ok(storageUploads === legacyUploadsBeforeEditSize &&
-    (await dbGet()).designs.find((d) => d.code === 'ALB-1').image_path === legacyImagePath,
-    'legacy edit form rejects >5 MiB without uploading or replacing the current image');
+  const legacyEdited = (await dbGet()).designs.find((d) => d.code === 'ALB-1');
+  ok(storageUploads === legacyUploadsBeforeEdit + 1 &&
+    lastStorageUpload.bodySize === legacyEditCompressedBytes &&
+    lastStorageUpload.contentType === 'image/webp' &&
+    lastStorageUpload.pathname.endsWith('.webp') &&
+    legacyEdited.image_path !== legacyImagePath && !storage.has(legacyImagePath),
+    'legacy edit uploads the compressed File and replaces the previous image');
   await legacy.close();
 
   // second-year / third-year data: simulate uploads in other years
@@ -459,7 +583,7 @@ const section = (t) => console.log('\n' + t);
   await page.click('.dcard:has-text("Zeta Home") [data-act=edit-design]');
   ok(await page.inputValue('#dName') === 'Zeta Home' && (await page.getAttribute('#dPrev', 'src')).includes(oldPath), 'edit form pre-filled incl. current image');
   const beforeOversizedEdit = storageUploads;
-  await page.setInputFiles('#dFile', { name: 'too-large-edit.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
+  await page.setInputFiles('#dFile', { name: 'too-large-edit.png', mimeType: 'image/png', buffer: paddedPng(TEN_MIB) });
   await page.waitForSelector('#largeFileDialog[open]');
   await page.click('#largeFileOk');
   await page.click('#dSave');
@@ -469,8 +593,12 @@ const section = (t) => console.log('\n' + t);
   await page.click('.dcard:has-text("Zeta Home") [data-act=edit-design]');
   await page.fill('#dName', 'Zeta Renamed');
   await page.selectOption('#dCat', { label: 'Class Jersey' });
-  await page.setInputFiles('#dFile', fx('blue.jpg'));
-  await page.waitForFunction(() => /blue\.jpg/.test(document.querySelector('#dFileInfo').textContent));
+  await page.setInputFiles('#dFile', { name: 'compressed-edit.png', mimeType: 'image/png', buffer: paddedPng(SIX_MIB) });
+  await page.waitForFunction(() => document.querySelector('#compressStatus').textContent.includes('Kompresi selesai'));
+  const modernEditCompressedBytes = Number(await page.getAttribute('#compressResultSize', 'data-bytes'));
+  ok(modernEditCompressedBytes > 0 && modernEditCompressedBytes <= TARGET_BYTES,
+    'modern edit compression stays within target before upload');
+  await page.click('#compressOk');
   const editErrorBody = JSON.stringify({ statusCode: '400', error: 'PayloadTooLarge', message: 'The object exceeded the maximum allowed size' });
   nextStorageError = { status: 400, body: editErrorBody };
   const uploadsBeforeEdit400 = storageUploads, deletesBeforeEdit400 = storageDeletes;
@@ -489,10 +617,15 @@ const section = (t) => console.log('\n' + t);
     'failed edit upload keeps the existing database row and image');
   await page.click('#uploadErrorOk');
   await page.waitForFunction(() => !document.querySelector('#dSave').disabled);
+  const beforeCompressedEditSave = storageUploads;
   await page.click('#dSave');
   await page.waitForFunction(() => !document.querySelector('#dDialog').open);
   const e1 = (await dbGet()).designs.find((d) => d.code === 'ALB-1');
-  ok(e1.name === 'Zeta Renamed' && e1.image_path !== oldPath, 'edit saved (name, category, new image)');
+  ok(e1.name === 'Zeta Renamed' && e1.image_path !== oldPath &&
+    storageUploads === beforeCompressedEditSave + 1 &&
+    lastStorageUpload.bodySize === modernEditCompressedBytes &&
+    lastStorageUpload.contentType === 'image/webp' && lastStorageUpload.pathname.endsWith('.webp'),
+    'edit saves compressed bytes with matching MIME and extension');
   ok(!storage.has(oldPath) && storage.has(e1.image_path), 'replaced image: old file removed from storage, new one stored');
   // edit keeps own code without false "duplicate"
   await page.click('.dcard:has-text("Zeta Renamed") [data-act=edit-design]');

@@ -7,6 +7,7 @@ window.ALBData = (() => {
   const live = !!(C.SUPABASE_URL && C.SUPABASE_ANON_KEY);
   const ALLOWED = { 'image/png': ['png'], 'image/jpeg': ['jpg', 'jpeg'], 'image/webp': ['webp'] };
   const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+  const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
   const SB_SRC = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
   const listeners = new Set();
   const notify = () => listeners.forEach((f) => f());
@@ -19,8 +20,8 @@ window.ALBData = (() => {
 
   function validateImage(file) {
     if (!file) return new Error('Choose an image first.');
-    if (file.size > MAX_IMAGE_BYTES) {
-      const error = new Error('Image exceeds the maximum size of 5 MiB.');
+    if (file.size >= MAX_SOURCE_BYTES) {
+      const error = new Error('Image files must be smaller than 10 MiB.');
       error.code = 'IMAGE_TOO_LARGE';
       error.fileName = file.name;
       error.fileSize = file.size;
@@ -72,7 +73,7 @@ window.ALBData = (() => {
     deleteCategory(id) { return this.q(sb.from('categories').delete().eq('id', id)); },
     async upload(file, onProgress) {
       if (file && file.size > MAX_IMAGE_BYTES) {
-        const error = new Error('Image exceeds the maximum size of 5 MiB.');
+        const error = new Error('Image must be compressed to 5 MiB or less before upload.');
         error.code = 'IMAGE_TOO_LARGE';
         error.fileName = file.name || '';
         error.fileSize = file.size;

@@ -255,11 +255,17 @@ function paintDesigns() {
 }
 
 /* ---- design form ---- */
-const D = { editing: null, file: null, blob: null, mime: '', previewUrl: null, busy: false };
+const D = { editing: null, file: null, mime: '', previewUrl: null, busy: false, compressionBusy: false };
 const MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 const MAX_BYTES = A.MAX_IMAGE_BYTES;
+const MAX_SOURCE_BYTES = window.ALBImageCompression.MAX_SOURCE_BYTES;
+const COMPRESSION_TARGET_BYTES = window.ALBImageCompression.TARGET_BYTES;
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
-const INFO_DEFAULT = 'PNG, JPG, JPEG or WEBP · max 5 MB · catalog ratio 4:5 (never cropped)';
+const INFO_DEFAULT = 'PNG, JPG, JPEG or WEBP · max 5 MB (files under 10 MB can be compressed) · catalog ratio 4:5 (never cropped)';
+
+function formatBytes(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB (${bytes.toLocaleString()} bytes)`;
+}
 
 async function sniffMime(f) {
   const b = new Uint8Array(await f.slice(0, 12).arrayBuffer());
@@ -293,13 +299,44 @@ function setPreview(src) {
 }
 
 function showLargeFileWarning(fileName, fileSize) {
-  D.file = D.blob = null; D.mime = '';
+  D.file = null; D.mime = '';
   if (D.previewUrl) { URL.revokeObjectURL(D.previewUrl); D.previewUrl = null; }
   setPreview(D.editing ? D.editing.image_url : null);
   setInfo(INFO_DEFAULT);
   $('#largeFileName').textContent = fileName || 'Selected image';
-  $('#largeFileSize').textContent = `${(Math.ceil(fileSize / (1024 * 1024) * 100) / 100).toFixed(2)} MB`;
+  $('#largeFileSize').textContent = formatBytes(fileSize);
   $('#largeFileDialog').showModal();
+}
+
+function showCompressionProgress(file) {
+  $('#compressName').textContent = file.name;
+  $('#compressOriginalSize').textContent = formatBytes(file.size);
+  $('#compressOriginalSize').dataset.bytes = String(file.size);
+  $('#compressResultSize').textContent = 'Menghitung…';
+  $('#compressResultSize').dataset.bytes = '';
+  $('#compressStatus').textContent = 'Menyiapkan kompresi…';
+  $('#compressOk').disabled = true;
+  $('#compressDialog').showModal();
+}
+
+function showCompressionComplete(result) {
+  $('#compressResultSize').textContent = formatBytes(result.size);
+  $('#compressResultSize').dataset.bytes = String(result.size);
+  $('#compressStatus').textContent = 'Kompresi selesai. Gambar siap disimpan.';
+  $('#compressOk').disabled = false;
+  $('#compressOk').focus();
+}
+
+function showCompressionError(error, file) {
+  if ($('#compressDialog').open) $('#compressDialog').close();
+  $('#compressErrorMessage').textContent = error.message || 'Browser tidak dapat mengompres gambar.';
+  $('#compressErrorDetails').textContent = [
+    `File: ${file.name}`,
+    `Ukuran awal: ${formatBytes(file.size)}`,
+    `Kode: ${error.code || 'IMAGE_COMPRESSION_FAILED'}`,
+    'Tidak ada file yang dikirim ke Supabase Storage.',
+  ].join('\n');
+  $('#compressErrorDialog').showModal();
 }
 
 function showStorageUploadError(error, file) {
@@ -322,25 +359,74 @@ function showStorageUploadError(error, file) {
 }
 
 async function pickFile(f) {
-  if (!f) return;
-  if (f.size > MAX_BYTES) return showLargeFileWarning(f.name, f.size);
+  if (!f || D.busy || D.compressionBusy) return;
+  D.file = null; D.mime = '';
+  if (D.previewUrl) { URL.revokeObjectURL(D.previewUrl); D.previewUrl = null; }
+  setPreview(D.editing ? D.editing.image_url : null);
+  setInfo(INFO_DEFAULT);
+  if (f.size >= MAX_SOURCE_BYTES) return showLargeFileWarning(f.name, f.size);
   if (!/\.(png|jpe?g|webp)$/i.test(f.name)) return setInfo('Unsupported file. Use PNG, JPG, JPEG or WEBP.', true);
   if (f.size === 0) return setInfo('That file is empty.', true);
-  const mime = await sniffMime(f);
-  if (!mime) return setInfo('That file is not a valid PNG, JPG or WEBP image.', true);
-  const url = URL.createObjectURL(f);
+  const sourceMime = await sniffMime(f);
+  if (!sourceMime) return setInfo('That file is not a valid PNG, JPG or WEBP image.', true);
+
+  let prepared = f, compression = null;
+  if (f.size > MAX_BYTES) {
+    D.compressionBusy = true;
+    showCompressionProgress(f);
+    try {
+      compression = await window.ALBImageCompression.prepare(f, (status) => {
+        $('#compressStatus').textContent = status;
+      });
+      prepared = compression.file;
+      if (prepared.size > COMPRESSION_TARGET_BYTES || prepared.size > MAX_BYTES) {
+        throw new Error('Compressed image is still larger than the 4.8 MiB target.');
+      }
+    } catch (error) {
+      D.compressionBusy = false;
+      showCompressionError(error, f);
+      return;
+    }
+  }
+
+  const mime = await sniffMime(prepared);
+  if (!mime || !MIME_EXT[mime]) {
+    D.compressionBusy = false;
+    if (compression) showCompressionError(new Error('Compressed image contents have an unsupported MIME type.'), f);
+    else setInfo('That file is not a valid PNG, JPG or WEBP image.', true);
+    return;
+  }
+  if (prepared.type !== mime || !new RegExp(`\\.${MIME_EXT[mime]}$`, 'i').test(prepared.name)) {
+    if (compression) {
+      D.compressionBusy = false;
+      showCompressionError(new Error('Compressed image MIME type does not match its file extension.'), f);
+      return;
+    }
+    const baseName = prepared.name.replace(/\.[^.]+$/, '');
+    prepared = new File([prepared], `${baseName}.${MIME_EXT[mime]}`, {
+      type: mime,
+      lastModified: prepared.lastModified,
+    });
+  }
+  const url = URL.createObjectURL(prepared);
   let dims;
   try { dims = await loadDims(url); }
-  catch (_) { URL.revokeObjectURL(url); return setInfo('That image could not be read. It may be corrupted.', true); }
-  if (D.previewUrl) URL.revokeObjectURL(D.previewUrl);
-  D.previewUrl = url; D.file = f; D.mime = mime;
-  D.blob = f.type === mime ? f : f.slice(0, f.size, mime);
+  catch (_) {
+    URL.revokeObjectURL(url);
+    D.compressionBusy = false;
+    if (compression) showCompressionError(new Error('The compressed image could not be decoded.'), f);
+    else setInfo('That image could not be read. It may be corrupted.', true);
+    return;
+  }
+  D.previewUrl = url; D.file = prepared; D.mime = mime;
   setPreview(url);
   const ratio = dims.w / dims.h;
   const off = Math.abs(ratio - 0.8) > 0.02;
-  setInfo(`${f.name} · ${dims.w}×${dims.h}px · ${(f.size / 1048576).toFixed(2)} MB` +
+  setInfo(`${prepared.name} · ${dims.w}×${dims.h}px · ${formatBytes(prepared.size)}` +
     (off ? ' — not 4:5, so it will be shown in full with empty space around it (not cropped).' : ' — 4:5 ✓'));
   $('#dErr').textContent = '';
+  if (compression) showCompressionComplete(prepared);
+  D.compressionBusy = false;
 }
 
 function catOptions(selected) {
@@ -351,7 +437,7 @@ function catOptions(selected) {
 
 function openDesign(id) {
   D.editing = id ? S.designs.find((x) => x.id === id) : null;
-  D.file = D.blob = null; D.mime = '';
+  D.file = null; D.mime = '';
   if (D.previewUrl) { URL.revokeObjectURL(D.previewUrl); D.previewUrl = null; }
   const e = D.editing;
   $('#dTitle').textContent = e ? 'Edit design' : 'Upload design';
@@ -418,7 +504,7 @@ async function saveDesign(ev) {
     if (D.file) {
       const path = `${uuid()}.${MIME_EXT[D.mime]}`;
       $('#dProg').hidden = false; $('#dBar').style.width = '0'; $('#dPct').textContent = '0%';
-      await A.uploadImage(D.blob, path, (p) => {
+      await A.uploadImage(D.file, path, (p) => {
         $('#dBar').style.width = `${Math.round(p * 100)}%`;
         $('#dPct').textContent = p >= 1 ? 'Saving…' : `${Math.round(p * 100)}%`;
       });
@@ -452,6 +538,9 @@ $('#dForm').addEventListener('submit', saveDesign);
 $('#dCode').addEventListener('input', checkCode);
 $('#dFile').addEventListener('change', (e) => { pickFile(e.target.files[0]); e.target.value = ''; });
 $('#largeFileOk').addEventListener('click', () => $('#largeFileDialog').close());
+$('#compressOk').addEventListener('click', () => { if (!D.compressionBusy) $('#compressDialog').close(); });
+$('#compressDialog').addEventListener('cancel', (e) => { if (D.compressionBusy) e.preventDefault(); });
+$('#compressErrorOk').addEventListener('click', () => $('#compressErrorDialog').close());
 $('#uploadErrorOk').addEventListener('click', () => $('#uploadErrorDialog').close());
 const dz = $('#dz');
 dz.addEventListener('click', () => !D.busy && $('#dFile').click());

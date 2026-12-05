@@ -130,9 +130,31 @@
   <div class="pad">
     <p id="largeFileName" class="file-warning-name"></p>
     <p id="largeFileSize" class="warn"></p>
-    <p>Ukuran gambar melebihi batas maksimal 5 MB. Silakan kompres gambar terlebih dahulu.</p>
+    <p>Ukuran gambar 10 MiB atau lebih dan tidak dapat diproses. Pilih file yang lebih kecil.</p>
   </div>
   <footer class="df"><button type="button" class="btn btn-red" id="largeFileOk">OK, Mengerti</button></footer>
+</dialog>
+
+<!-- IMAGE COMPRESSION STATUS -->
+<dialog id="compressDialog" class="small" aria-labelledby="compressTitle">
+  <div class="dh"><h2 id="compressTitle">Mengompres Gambar</h2></div>
+  <div class="pad">
+    <p id="compressName" class="file-warning-name"></p>
+    <p>Ukuran awal: <span id="compressOriginalSize"></span></p>
+    <p>Ukuran hasil: <span id="compressResultSize">Menunggu hasil…</span></p>
+    <p id="compressStatus" class="warn" role="status" aria-live="polite"></p>
+  </div>
+  <footer class="df"><button type="button" class="btn btn-red" id="compressOk" disabled>Lanjut</button></footer>
+</dialog>
+
+<!-- IMAGE COMPRESSION ERROR -->
+<dialog id="compressErrorDialog" class="small" aria-labelledby="compressErrorTitle">
+  <div class="dh"><h2 id="compressErrorTitle">Kompresi Gambar Gagal</h2></div>
+  <div class="pad">
+    <p id="compressErrorMessage" class="warn" role="alert"></p>
+    <pre id="compressErrorDetails" class="storage-error-details"></pre>
+  </div>
+  <footer class="df"><button type="button" class="btn btn-red" id="compressErrorOk">OK, Mengerti</button></footer>
 </dialog>
 
 <!-- STORAGE UPLOAD ERROR -->
@@ -149,6 +171,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="/config.js"></script>
+<script src="/image-compression.js"></script>
 <script src="/alb-core.js"></script>
 <script src="/admin/admin.js"></script>
 </body>

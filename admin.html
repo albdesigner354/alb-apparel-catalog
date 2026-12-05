@@ -133,9 +133,31 @@
   <div class="pad">
     <p id="dfLargeFileName" class="file-warning-name"></p>
     <p id="dfLargeFileSize" class="warn"></p>
-    <p>Ukuran gambar melebihi batas maksimal 5 MB. Silakan kompres gambar terlebih dahulu.</p>
+    <p>Ukuran gambar 10 MiB atau lebih dan tidak dapat diproses. Pilih file yang lebih kecil.</p>
   </div>
   <div class="dlg-actions"><button type="button" class="btn btn-red" id="dfLargeFileOk">OK, Mengerti</button></div>
+</dialog>
+
+<!-- IMAGE COMPRESSION STATUS -->
+<dialog id="dfCompressDialog" aria-labelledby="dfCompressTitle">
+  <h2 id="dfCompressTitle">Mengompres Gambar</h2>
+  <div class="pad">
+    <p id="dfCompressName" class="file-warning-name"></p>
+    <p>Ukuran awal: <span id="dfCompressOriginalSize"></span></p>
+    <p>Ukuran hasil: <span id="dfCompressResultSize">Menunggu hasil…</span></p>
+    <p id="dfCompressStatus" class="warn" role="status" aria-live="polite"></p>
+  </div>
+  <div class="dlg-actions"><button type="button" class="btn btn-red" id="dfCompressOk" disabled>Lanjut</button></div>
+</dialog>
+
+<!-- IMAGE COMPRESSION ERROR -->
+<dialog id="dfCompressErrorDialog" aria-labelledby="dfCompressErrorTitle">
+  <h2 id="dfCompressErrorTitle">Kompresi Gambar Gagal</h2>
+  <div class="pad">
+    <p id="dfCompressErrorMessage" class="warn" role="alert"></p>
+    <pre id="dfCompressErrorDetails" class="storage-error-details"></pre>
+  </div>
+  <div class="dlg-actions"><button type="button" class="btn btn-red" id="dfCompressErrorOk">OK, Mengerti</button></div>
 </dialog>
 
 <!-- STORAGE UPLOAD ERROR -->
@@ -172,6 +194,7 @@
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script src="config.js"></script>
+<script src="image-compression.js"></script>
 <script src="data.js"></script>
 <script src="admin.js"></script>
 </body>

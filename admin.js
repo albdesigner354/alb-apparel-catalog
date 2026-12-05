@@ -120,7 +120,15 @@ function renderCategories() {
 
 /* ---------- design form ---------- */
 let editing = null, pickedFile = null, previewUrl = null;
+let compressionBusy = false;
 const IMAGE_NOTE_DEFAULT = 'Shown at 4:5 (1080 × 1350 recommended). Other ratios are never cropped.';
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_SOURCE_BYTES = window.ALBImageCompression.MAX_SOURCE_BYTES;
+const COMPRESSION_TARGET_BYTES = window.ALBImageCompression.TARGET_BYTES;
+
+function formatBytes(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB (${bytes.toLocaleString()} bytes)`;
+}
 
 function setPreview(src) {
   const img = $('#dfPreview');
@@ -134,8 +142,39 @@ function showLargeFileWarning(fileName, fileSize) {
   setPreview(editing ? editing.image_url : '');
   $('#dfNote').textContent = IMAGE_NOTE_DEFAULT;
   $('#dfLargeFileName').textContent = fileName || 'Selected image';
-  $('#dfLargeFileSize').textContent = `${(Math.ceil(fileSize / (1024 * 1024) * 100) / 100).toFixed(2)} MB`;
+  $('#dfLargeFileSize').textContent = formatBytes(fileSize);
   $('#dfLargeFileDialog').showModal();
+}
+
+function showCompressionProgress(file) {
+  $('#dfCompressName').textContent = file.name;
+  $('#dfCompressOriginalSize').textContent = formatBytes(file.size);
+  $('#dfCompressOriginalSize').dataset.bytes = String(file.size);
+  $('#dfCompressResultSize').textContent = 'Menghitung…';
+  $('#dfCompressResultSize').dataset.bytes = '';
+  $('#dfCompressStatus').textContent = 'Menyiapkan kompresi…';
+  $('#dfCompressOk').disabled = true;
+  $('#dfCompressDialog').showModal();
+}
+
+function showCompressionComplete(file) {
+  $('#dfCompressResultSize').textContent = formatBytes(file.size);
+  $('#dfCompressResultSize').dataset.bytes = String(file.size);
+  $('#dfCompressStatus').textContent = 'Kompresi selesai. Gambar siap disimpan.';
+  $('#dfCompressOk').disabled = false;
+  $('#dfCompressOk').focus();
+}
+
+function showCompressionError(error, file) {
+  if ($('#dfCompressDialog').open) $('#dfCompressDialog').close();
+  $('#dfCompressErrorMessage').textContent = error.message || 'Browser tidak dapat mengompres gambar.';
+  $('#dfCompressErrorDetails').textContent = [
+    `File: ${file.name}`,
+    `Ukuran awal: ${formatBytes(file.size)}`,
+    `Kode: ${error.code || 'IMAGE_COMPRESSION_FAILED'}`,
+    'Tidak ada file yang dikirim ke Supabase Storage.',
+  ].join('\n');
+  $('#dfCompressErrorDialog').showModal();
 }
 
 function showStorageUploadError(error, file) {
@@ -176,7 +215,16 @@ function openDesignForm(d = null) {
   $('#designDlg').showModal();
 }
 
-function pickFile(file) {
+async function pickFile(file) {
+  if (!file || compressionBusy) return;
+  pickedFile = null;
+  if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+  setPreview(editing ? editing.image_url : '');
+  $('#dfNote').textContent = IMAGE_NOTE_DEFAULT;
+  if (file.size >= MAX_SOURCE_BYTES) {
+    showLargeFileWarning(file.name, file.size);
+    return;
+  }
   const err = ALBData.validateImage(file);
   if (err) {
     if (err.code === 'IMAGE_TOO_LARGE') showLargeFileWarning(err.fileName, err.fileSize);
@@ -184,17 +232,52 @@ function pickFile(file) {
     return;
   }
   $('#dfError').textContent = '';
-  pickedFile = file;
+  let prepared = file, compression = null;
+  if (file.size > MAX_IMAGE_BYTES) {
+    compressionBusy = true;
+    showCompressionProgress(file);
+    try {
+      compression = await window.ALBImageCompression.prepare(file, (status) => {
+        $('#dfCompressStatus').textContent = status;
+      });
+      prepared = compression.file;
+      if (prepared.size > COMPRESSION_TARGET_BYTES || prepared.size > MAX_IMAGE_BYTES) {
+        throw new Error('Compressed image is still larger than the 4.8 MiB target.');
+      }
+    } catch (error) {
+      compressionBusy = false;
+      showCompressionError(error, file);
+      return;
+    }
+  }
+  const preparedError = ALBData.validateImage(prepared);
+  if (preparedError || !compression && prepared.size > MAX_IMAGE_BYTES) {
+    compressionBusy = false;
+    if (compression) showCompressionError(preparedError || new Error('Compressed image exceeded the upload limit.'), file);
+    else $('#dfError').textContent = preparedError ? preparedError.message : 'Image exceeds the 5 MiB upload limit.';
+    return;
+  }
+  pickedFile = prepared;
   if (previewUrl) URL.revokeObjectURL(previewUrl);
-  previewUrl = URL.createObjectURL(file);
+  previewUrl = URL.createObjectURL(prepared);
   setPreview(previewUrl);
   const probe = new Image();
   probe.onload = () => {
     const ratio = probe.naturalWidth / probe.naturalHeight;
-    const size = `${(file.size / 1048576).toFixed(2)} MB · `;
+    const size = `${formatBytes(prepared.size)} · `;
     $('#dfNote').textContent = Math.abs(ratio - 0.8) < 0.02
-      ? `${size}${probe.naturalWidth} × ${probe.naturalHeight} — 4:5 ✓`
-      : `${size}${probe.naturalWidth} × ${probe.naturalHeight} is not 4:5. It will be shown in full, without cropping, with side margins.`;
+      ? `${prepared.name} · ${size}${probe.naturalWidth} × ${probe.naturalHeight} — 4:5 ✓`
+      : `${prepared.name} · ${size}${probe.naturalWidth} × ${probe.naturalHeight} is not 4:5. It will be shown in full, without cropping, with side margins.`;
+    if (compression) showCompressionComplete(prepared);
+    compressionBusy = false;
+  };
+  probe.onerror = () => {
+    compressionBusy = false;
+    pickedFile = null;
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+    setPreview(editing ? editing.image_url : '');
+    if (compression) showCompressionError(new Error('The compressed image could not be decoded.'), file);
+    else $('#dfError').textContent = 'That image could not be read. It may be corrupted.';
   };
   probe.src = previewUrl;
 }
@@ -209,6 +292,9 @@ $('#dfFile').addEventListener('change', (e) => {
 $('#dfDrop').addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) pickFile(e.dataTransfer.files[0]); });
 $('#dfCancel').addEventListener('click', () => $('#designDlg').close());
 $('#dfLargeFileOk').addEventListener('click', () => $('#dfLargeFileDialog').close());
+$('#dfCompressOk').addEventListener('click', () => { if (!compressionBusy) $('#dfCompressDialog').close(); });
+$('#dfCompressDialog').addEventListener('cancel', (e) => { if (compressionBusy) e.preventDefault(); });
+$('#dfCompressErrorOk').addEventListener('click', () => $('#dfCompressErrorDialog').close());
 $('#dfStorageErrorOk').addEventListener('click', () => $('#dfStorageErrorDialog').close());
 
 $('#designForm').addEventListener('submit', async (e) => {

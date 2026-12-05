@@ -109,6 +109,9 @@
       },
       storage: {
         from: (bucket) => ({
+          getPublicUrl(path) {
+            return { data: { publicUrl: `${url}/storage/v1/object/public/${bucket}/${path}` } };
+          },
           async remove(paths) {
             if (!isAdmin()) return { data: null, error: rls() };
             const r = await fetch(`${url}/storage/v1/object/${bucket}`, {
