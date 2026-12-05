@@ -256,9 +256,15 @@ const section = (t) => console.log('\n' + t);
   const uploadsBefore400 = storageUploads, deletesBefore400 = storageDeletes;
   await page.click('#dSave');
   await page.waitForSelector('#uploadErrorDialog[open]');
+  const storageErrorDetails = await page.textContent('#uploadErrorDetails');
   ok((await page.textContent('#uploadErrorMessage')).includes('HTTP 400') &&
     (await page.textContent('#uploadErrorMessage')).includes('mime type not supported') &&
-    (await page.textContent('#uploadErrorDetails')) === errorBody, 'Storage 400 modal shows a readable message and the full response body');
+    storageErrorDetails.includes('HTTP status: 400') &&
+    storageErrorDetails.includes('statusCode: 400') &&
+    storageErrorDetails.includes('error: InvalidMimeType') &&
+    storageErrorDetails.includes('message: mime type not supported') &&
+    storageErrorDetails.includes(`(${lastStorageUpload.bodySize} bytes)`) &&
+    storageErrorDetails.includes(errorBody), 'Storage 400 modal shows each error field, actual file bytes and the full response body');
   ok(storageUploads === uploadsBefore400 + 1 && storageDeletes === deletesBefore400 &&
     (await dbGet()).designs.length === 0, 'failed create upload sends one POST, no cleanup DELETE, and inserts no design');
   ok(lastStorageUpload.pathname === '/storage/v1/object/designs/' + lastStorageUpload.pathname.split('/').pop() &&
@@ -331,9 +337,14 @@ const section = (t) => console.log('\n' + t);
   const legacyUploadsBefore400 = storageUploads, legacyDeletesBefore400 = storageDeletes;
   await legacy.click('#dfSave');
   await legacy.waitForSelector('#dfStorageErrorDialog[open]');
-  ok((await legacy.textContent('#dfStorageErrorDetails')) === legacyErrorBody &&
+  const legacyStorageErrorDetails = await legacy.textContent('#dfStorageErrorDetails');
+  ok(legacyStorageErrorDetails.includes('statusCode: 400') &&
+    legacyStorageErrorDetails.includes('error: InvalidMimeType') &&
+    legacyStorageErrorDetails.includes('message: mime type not supported') &&
+    legacyStorageErrorDetails.includes(`(${lastStorageUpload.bodySize} bytes)`) &&
+    legacyStorageErrorDetails.includes(legacyErrorBody) &&
     (await legacy.textContent('#dfStorageErrorMessage')).includes('mime type not supported'),
-    'legacy create form displays Supabase Storage 400 details');
+    'legacy create form displays each Storage error field, actual file bytes and the full response body');
   ok(storageUploads === legacyUploadsBefore400 + 1 && storageDeletes === legacyDeletesBefore400,
     'legacy failed upload issues one POST and no spurious cleanup DELETE');
   ok(/^\/storage\/v1\/object\/designs\/\d{4}\/[0-9a-f-]+\.png$/.test(lastStorageUpload.pathname) &&
@@ -465,9 +476,14 @@ const section = (t) => console.log('\n' + t);
   const uploadsBeforeEdit400 = storageUploads, deletesBeforeEdit400 = storageDeletes;
   await page.click('#dSave');
   await page.waitForSelector('#uploadErrorDialog[open]');
-  ok((await page.textContent('#uploadErrorDetails')) === editErrorBody &&
+  const editStorageErrorDetails = await page.textContent('#uploadErrorDetails');
+  ok(editStorageErrorDetails.includes('statusCode: 400') &&
+    editStorageErrorDetails.includes('error: PayloadTooLarge') &&
+    editStorageErrorDetails.includes('message: The object exceeded the maximum allowed size') &&
+    editStorageErrorDetails.includes(`(${lastStorageUpload.bodySize} bytes)`) &&
+    editStorageErrorDetails.includes(editErrorBody) &&
     (await page.textContent('#uploadErrorMessage')).includes('The object exceeded the maximum allowed size'),
-    'edit upload exposes the actual Storage response details');
+    'edit upload exposes each Storage error field, actual file bytes and the full response body');
   ok(storageUploads === uploadsBeforeEdit400 + 1 && storageDeletes === deletesBeforeEdit400 &&
     (await dbGet()).designs.find((d) => d.code === 'ALB-1').image_path === oldPath,
     'failed edit upload keeps the existing database row and image');

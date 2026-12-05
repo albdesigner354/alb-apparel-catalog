@@ -98,16 +98,24 @@ window.ALBData = (() => {
           }
           const responseBody = xhr.responseText || '';
           let responseMessage = '';
+          let responseError = '';
+          let responseStatusCode = String(xhr.status);
           try {
             const body = JSON.parse(responseBody);
-            responseMessage = body.message || body.error_description || body.error || '';
+            if (body && body.statusCode != null) responseStatusCode = String(body.statusCode);
+            if (body && body.error != null) responseError = typeof body.error === 'string' ? body.error : JSON.stringify(body.error);
+            responseMessage = body && (body.message || body.error_description) || responseError;
           } catch (_) { /* Keep the raw response body for the dashboard. */ }
           const uploadError = new Error(responseMessage || `Supabase Storage returned HTTP ${xhr.status}.`);
           uploadError.name = 'StorageUploadError';
           uploadError.source = 'supabase-storage';
           uploadError.status = xhr.status;
+          uploadError.statusCode = responseStatusCode;
+          uploadError.responseError = responseError;
           uploadError.responseMessage = responseMessage;
           uploadError.responseBody = responseBody;
+          uploadError.fileName = file.name || '';
+          uploadError.fileSize = file.size;
           reject(uploadError);
         };
         xhr.onerror = () => reject(new Error('Network error while uploading the image.'));

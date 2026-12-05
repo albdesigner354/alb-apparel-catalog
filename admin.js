@@ -138,12 +138,22 @@ function showLargeFileWarning(fileName, fileSize) {
   $('#dfLargeFileDialog').showModal();
 }
 
-function showStorageUploadError(error) {
-  const status = error.status ? `HTTP ${error.status}` : 'HTTP error';
+function showStorageUploadError(error, file) {
+  const status = error.status ? `HTTP ${error.status}` : 'HTTP status tidak tersedia';
+  const size = file && Number.isFinite(file.size) ? file.size : error.fileSize;
+  const name = file && file.name || error.fileName || '(nama file tidak tersedia)';
   $('#dfStorageErrorMessage').textContent = error.responseMessage
     ? `Supabase Storage menolak upload (${status}): ${error.responseMessage}`
-    : `Upload ke Supabase Storage gagal (${status}). Lihat response body untuk detail.`;
-  $('#dfStorageErrorDetails').textContent = error.responseBody || '(Supabase Storage tidak mengirimkan response body.)';
+    : `Upload ke Supabase Storage gagal (${status}). Detail response ditampilkan di bawah.`;
+  $('#dfStorageErrorDetails').textContent = [
+    `HTTP status: ${error.status || '(tidak tersedia)'}`,
+    `statusCode: ${error.statusCode || '(tidak tersedia)'}`,
+    `error: ${error.responseError || '(tidak tersedia)'}`,
+    `message: ${error.responseMessage || error.message || '(tidak tersedia)'}`,
+    `File: ${name}${Number.isFinite(size) ? ` (${size} bytes)` : ''}`,
+    'Response body:',
+    error.responseBody || '(Supabase Storage tidak mengirimkan response body.)',
+  ].join('\n');
   $('#dfStorageErrorDialog').showModal();
 }
 
@@ -221,7 +231,7 @@ $('#designForm').addEventListener('submit', async (e) => {
     await reload();
   } catch (err) {
     if (err.code === 'IMAGE_TOO_LARGE') showLargeFileWarning(err.fileName || (pickedFile && pickedFile.name), err.fileSize);
-    else if (err.source === 'supabase-storage') showStorageUploadError(err);
+    else if (err.source === 'supabase-storage') showStorageUploadError(err, pickedFile);
     else fail(err.message);
     btn.disabled = false; btn.textContent = 'Save design';
   }

@@ -62,16 +62,24 @@
         if (xhr.status >= 200 && xhr.status < 300) return resolve(path);
         const responseBody = xhr.responseText || '';
         let responseMessage = '';
+        let responseError = '';
+        let responseStatusCode = String(xhr.status);
         try {
           const body = JSON.parse(responseBody);
-          responseMessage = body.message || body.error_description || body.error || '';
+          if (body && body.statusCode != null) responseStatusCode = String(body.statusCode);
+          if (body && body.error != null) responseError = typeof body.error === 'string' ? body.error : JSON.stringify(body.error);
+          responseMessage = body && (body.message || body.error_description) || responseError;
         } catch (_) { /* Keep the raw response body for the dashboard. */ }
         const error = new Error(responseMessage || `Supabase Storage returned HTTP ${xhr.status}.`);
         error.name = 'StorageUploadError';
         error.source = 'supabase-storage';
         error.status = xhr.status;
+        error.statusCode = responseStatusCode;
+        error.responseError = responseError;
         error.responseMessage = responseMessage;
         error.responseBody = responseBody;
+        error.fileName = file.name || '';
+        error.fileSize = file.size;
         reject(error);
       };
       xhr.onerror = () => reject(new Error('Network error while uploading the image.'));
